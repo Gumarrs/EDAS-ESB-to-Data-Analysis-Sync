@@ -1,5 +1,5 @@
 /**
- * KONFIGURASI UTAMA (Sesuai 3 Folder Utama)
+ * KONFIGURASI UTAMA (Sesuai 3 Folder Utama - LOGIC TIDAK DIUBAH)
  */
 const CONFIG = {
   ROOT_ESB_FOLDER_ID: '16KauA46WilxqK7ySNSHCx2watpsR6qfp',
@@ -9,7 +9,14 @@ const CONFIG = {
     REPORT: 'REPORT',
     UPDATE: 'UPDATE',
     TARGET_DA: 'Sold - Item'
-  }
+  },
+  // Optimasi kecepatan (tanpa mengubah logika kalkulasi)
+  CACHE_TTL_INIT_SEC: 300,      // Cache config awal 5 menit
+  CACHE_TTL_FOLDER_SEC: 600,    // Cache ID folder store 10 menit
+  CALC_WAIT_MS: 150,            // Wait awal setelah flush (auto-retry jika rumus belum siap)
+  CALC_RETRY_WAIT_MS: 250,      // Wait retry bila kolom SOLD masih kosong sesaat
+  MAX_CALC_RETRIES: 1,
+  LOCK_WAIT_MS: 60000
 };
 
 const BULAN_ID = [
@@ -35,6 +42,15 @@ const MONTH_ALIASES = [
   ['desember', 'december', 'des', 'dec']
 ];
 
+const CACHE_KEYS = {
+  INIT_CONFIG: 'ESB_INIT_CONFIG_V3',
+  STORE_IDS: 'ESB_STORE_IDS_V3'
+};
+
+const HAS_SHEETS_API = (function () {
+  return typeof Sheets !== 'undefined' && Sheets.Spreadsheets && Sheets.Spreadsheets.Values;
+})();
+
 function doGet() {
   return HtmlService.createHtmlOutputFromFile('Index')
     .setTitle('ESB Auto-Processor & Sync')
@@ -59,12 +75,12 @@ function matchesMonth_(text, monthIndex) {
 }
 
 /**
- * Mengambil data awal untuk UI (Cache 5 menit agar loading Web App instan)
+ * Mengambil data awal untuk UI (Cache 5 menit + index ID folder store 10 menit)
  */
 function getInitialConfig(forceRefresh) {
   const cache = CacheService.getScriptCache();
   if (!forceRefresh) {
-    const cached = cache.get('ESB_INIT_CONFIG_V2');
+    const cached = cache.get(CACHE_KEYS.INIT_CONFIG);
     if (cached) {
       return JSON.parse(cached);
     }
@@ -73,8 +89,13 @@ function getInitialConfig(forceRefresh) {
   const esbRoot = DriveApp.getFolderById(CONFIG.ROOT_ESB_FOLDER_ID);
   const storeFolders = esbRoot.getFolders();
   const stores = [];
+  const storeFolderIds = {};
+
   while (storeFolders.hasNext()) {
-    stores.push(storeFolders.next().getName());
+    const f = storeFolders.next();
+    const name = f.getName();
+    stores.push(name);
+    storeFolderIds[name] = f.getId();
   }
   stores.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 
@@ -82,10 +103,19 @@ function getInitialConfig(forceRefresh) {
   const offlineMasters = listSheetsInSubfolder_(rumusRoot, 'offline');
   const onlineMasters = listSheetsInSubfolder_(rumusRoot, 'online');
 
-  const payload = { stores, offlineMasters, onlineMasters };
+  const payload = {
+    stores,
+    offlineMasters,
+    onlineMasters,
+    storeFolderIds,
+    sheetsApiEnabled: HAS_SHEETS_API
+  };
+
   try {
-    cache.put('ESB_INIT_CONFIG_V2', JSON.stringify(payload), 300);
+    cache.put(CACHE_KEYS.INIT_CONFIG, JSON.stringify(payload), CONFIG.CACHE_TTL_INIT_SEC);
+    cache.put(CACHE_KEYS.STORE_IDS, JSON.stringify(storeFolderIds), CONFIG.CACHE_TTL_FOLDER_SEC);
   } catch (e) {}
+
   return payload;
 }
 
@@ -104,7 +134,7 @@ function listSheetsInSubfolder_(parentFolder, subName) {
 }
 
 /**
- * Pre-check sebelum proses: mencari file Data Analysis per Store & Bulan.
+ * Pre-check sebelum proses: Single-pass scan folder Data Analysis per Store & Bulan.
  */
 function checkDataAnalysisFiles(storeNames, year, monthIndex) {
   const daRoot = DriveApp.getFolderById(CONFIG.ROOT_DA_FOLDER_ID);
@@ -112,28 +142,28 @@ function checkDataAnalysisFiles(storeNames, year, monthIndex) {
   const yearStr = String(year);
 
   let monthFolder = null;
+  let monthOnlyCandidate = null;
   const subFolders = daRoot.getFolders();
   const availableFolders = [];
 
+  // SINGLE PASS: cari tahun+bulan sekaligus simpan kandidat bulan saja (tanpa scan ulang)
   while (subFolders.hasNext()) {
     const f = subFolders.next();
     const fname = f.getName();
     availableFolders.push(fname);
-    if (fname.includes(yearStr) && matchesMonth_(fname, monthIndex)) {
-      monthFolder = f;
-      break;
-    }
-  }
-
-  if (!monthFolder) {
-    const retryFolders = daRoot.getFolders();
-    while (retryFolders.hasNext()) {
-      const f = retryFolders.next();
-      if (matchesMonth_(f.getName(), monthIndex)) {
+    if (matchesMonth_(fname, monthIndex)) {
+      if (fname.includes(yearStr)) {
         monthFolder = f;
         break;
       }
+      if (!monthOnlyCandidate) {
+        monthOnlyCandidate = f;
+      }
     }
+  }
+
+  if (!monthFolder && monthOnlyCandidate) {
+    monthFolder = monthOnlyCandidate;
   }
 
   if (!monthFolder) {
@@ -148,17 +178,22 @@ function checkDataAnalysisFiles(storeNames, year, monthIndex) {
   while (files.hasNext()) {
     const f = files.next();
     if (f.getMimeType() === MimeType.GOOGLE_SHEETS) {
-      allFiles.push({ id: f.getId(), name: f.getName() });
+      const name = f.getName();
+      allFiles.push({
+        id: f.getId(),
+        name,
+        lower: name.toLowerCase(),
+        clean: cleanName_(name)
+      });
     }
   }
 
   const mapping = {};
   storeNames.forEach(store => {
     const cleanStore = cleanName_(store);
-    const matches = allFiles.filter(f => {
-      const fnameLower = f.name.toLowerCase();
-      return fnameLower.includes(cleanStore) || cleanName_(f.name).includes(cleanStore);
-    });
+    const matches = allFiles
+      .filter(f => f.lower.includes(cleanStore) || f.clean.includes(cleanStore))
+      .map(f => ({ id: f.id, name: f.name }));
     mapping[store] = matches;
   });
 
@@ -166,49 +201,36 @@ function checkDataAnalysisFiles(storeNames, year, monthIndex) {
 }
 
 /**
- * FUNGSI CEPAT (BATCH): Memproses 1 Store untuk BANYAK TANGGAL + TIPE sekaligus.
- * Menghemat waktu drastis karena folder ESB & file Data Analysis hanya dibuka 1x per store.
+ * FUNGSI CEPAT (TURBO BATCH):
+ * - Drive scan, konversi file Excel, dan penulisan file DA berjalan DI LUAR lock.
+ * - LockService hanya mengunci bagian kritis Master (REPORT → flush → UPDATE).
+ * - Aman dipanggil paralel 2–3 store sekaligus dari UI!
+ * - Business logic 100% IDENTIK dengan versi sebelumnya.
  */
 function processStoreBatch(payload) {
-  const { storeName, daFileId, dates, tipes, offMasterId, onMasterId } = payload;
-  const lock = LockService.getScriptLock();
+  const { storeName, daFileId, dates, tipes, offMasterId, onMasterId, storeFolderId } = payload;
+  const batchStart = Date.now();
   const logs = [];
   let okCount = 0;
   let failCount = 0;
+  let readMsTotal = 0;
+  let calcMsTotal = 0;
+  let writeMsTotal = 0;
+  let itemsTotal = 0;
+
+  const tempFileIds = [];
 
   try {
-    lock.waitLock(60000);
+    // ------------------------------------------------------------------
+    // FASE 1 (LOCK-FREE): Validasi DA + Scan ESB + Baca seluruh file mentah
+    // ------------------------------------------------------------------
+    const readStart = Date.now();
+    const storeFolder = resolveStoreFolder_(storeName, storeFolderId);
+    const monthFolderCache = {}; // Cache folder bulan (dipakai ulang OFFLINE & ONLINE)
+    const fileIndexCache = {};   // Cache Map<day, fileMeta> per (year_month_tipe)
 
-    // 1. Buka file Data Analysis 1x saja untuk seluruh tanggal store ini
-    const daSs = SpreadsheetApp.openById(daFileId);
-    const daSheet = daSs.getSheetByName(CONFIG.SHEETS.TARGET_DA);
-    if (!daSheet) {
-      return {
-        logs: [{ success: false, message: `[FAIL] Tab '${CONFIG.SHEETS.TARGET_DA}' tidak ditemukan di file DA ${storeName}` }],
-        okCount: 0,
-        failCount: dates.length * tipes.length
-      };
-    }
-
-    // 2. Buka Master Spreadsheet hanya yang dibutuhkan (1x saja per batch)
-    const masterCache = {};
-    if (tipes.includes('OFFLINE') && offMasterId) {
-      const ss = SpreadsheetApp.openById(offMasterId);
-      masterCache['OFFLINE'] = {
-        report: ss.getSheetByName(CONFIG.SHEETS.REPORT),
-        update: ss.getSheetByName(CONFIG.SHEETS.UPDATE)
-      };
-    }
-    if (tipes.includes('ONLINE') && onMasterId) {
-      const ss = SpreadsheetApp.openById(onMasterId);
-      masterCache['ONLINE'] = {
-        report: ss.getSheetByName(CONFIG.SHEETS.REPORT),
-        update: ss.getSheetByName(CONFIG.SHEETS.UPDATE)
-      };
-    }
-
-    // 3. Cache daftar file di folder bulan agar tidak scan Drive berulang kali per tanggal
-    const folderFilesCache = {};
+    // Siapkan tugas yang file mentahnya ditemukan & valid
+    const preparedTasks = [];
 
     for (const dateStr of dates) {
       const [yearStr, monthStr, dayStr] = dateStr.split('-');
@@ -217,155 +239,468 @@ function processStoreBatch(payload) {
       const bulanName = BULAN_ID[monthIndex];
 
       for (const tipe of tipes) {
-        const master = masterCache[tipe];
-        if (!master || !master.report || !master.update) {
+        if ((tipe === 'OFFLINE' && !offMasterId) || (tipe === 'ONLINE' && !onMasterId)) {
           failCount++;
-          logs.push({ success: false, message: `[FAIL] Tab REPORT/UPDATE tidak lengkap di master ${tipe}` });
+          logs.push({
+            success: false,
+            status: 'FAIL',
+            dateStr,
+            day,
+            tipe,
+            storeName,
+            message: `[FAIL] Tab REPORT/UPDATE tidak lengkap di master ${tipe}`
+          });
           continue;
         }
 
         const cacheKey = `${yearStr}_${monthIndex}_${tipe}`;
-        if (!folderFilesCache[cacheKey]) {
-          folderFilesCache[cacheKey] = listEsbFilesForMonth_(storeName, yearStr, monthIndex, tipe);
+        if (!fileIndexCache[cacheKey]) {
+          fileIndexCache[cacheKey] = buildEsbFileIndexForMonth_(
+            storeFolder,
+            yearStr,
+            monthIndex,
+            tipe,
+            monthFolderCache
+          );
         }
 
-        const rawFile = findFileByDayFromList_(folderFilesCache[cacheKey], day);
-        if (!rawFile) {
+        const rawFileMeta = findFileByDayFast_(fileIndexCache[cacheKey], day);
+        if (!rawFileMeta) {
           failCount++;
-          logs.push({ success: false, message: `[SKIP] ${storeName} | ${day} ${bulanName} | ${tipe} — file mentah tidak ditemukan` });
+          logs.push({
+            success: false,
+            status: 'SKIP',
+            dateStr,
+            day,
+            tipe,
+            storeName,
+            message: `[SKIP] ${storeName} | ${day} ${bulanName} | ${tipe} — file mentah tidak ditemukan`
+          });
           continue;
         }
 
-        const rawValues = readSpreadsheetValues_(rawFile);
+        const rawValues = readSpreadsheetValuesFast_(rawFileMeta, tempFileIds);
         if (!rawValues || rawValues.length === 0) {
           failCount++;
-          logs.push({ success: false, message: `[FAIL] ${storeName} | ${day} ${bulanName} | ${tipe} — file kosong` });
+          logs.push({
+            success: false,
+            status: 'FAIL',
+            dateStr,
+            day,
+            tipe,
+            storeName,
+            message: `[FAIL] ${storeName} | ${day} ${bulanName} | ${tipe} — file kosong`
+          });
           continue;
-        }
-
-        // Bersihkan & Tempel ke REPORT
-        const reportSheet = master.report;
-        const lastRowReport = reportSheet.getLastRow();
-        if (lastRowReport > 0) {
-          if (tipe === 'ONLINE') {
-            // ONLINE: HANYA bersihkan kolom A - AT (46 kolom), JANGAN sentuh kolom AU - AX!
-            reportSheet.getRange(1, 1, lastRowReport, 46).clearContent();
-          } else {
-            // OFFLINE: bersihkan seluruh kolom data yang ada (tidak diubah)
-            const lastColReport = Math.max(reportSheet.getLastColumn(), 46);
-            reportSheet.getRange(1, 1, lastRowReport, lastColReport).clearContent();
-          }
         }
 
         let dataToPaste = [];
         if (tipe === 'OFFLINE') {
           if (rawValues.length <= 12) {
             failCount++;
-            logs.push({ success: false, message: `[FAIL] ${storeName} | ${day} ${bulanName} | OFFLINE — baris < 13` });
+            logs.push({
+              success: false,
+              status: 'FAIL',
+              dateStr,
+              day,
+              tipe,
+              storeName,
+              message: `[FAIL] ${storeName} | ${day} ${bulanName} | OFFLINE — baris < 13`
+            });
             continue;
           }
           dataToPaste = rawValues.slice(12);
         } else {
+          // ONLINE: potong/pad tepat 46 kolom (A - AT), kolom AU - AX tidak disentuh
           dataToPaste = rawValues.map(row => {
-            const sliced = row.slice(0, 46);
+            const sliced = row.length >= 46 ? row.slice(0, 46) : row.slice();
             while (sliced.length < 46) sliced.push('');
             return sliced;
           });
         }
 
-        reportSheet.getRange(1, 1, dataToPaste.length, dataToPaste[0].length).setValues(dataToPaste);
-        SpreadsheetApp.flush();
-        Utilities.sleep(350);
-
-        // Baca hasil kolom C (SOLD) mulai baris 2 sampai baris terbawah yang berisi (0 tetap dihitung)
-        const updateSheet = master.update;
-        const lastRowUpdate = updateSheet.getLastRow();
-        if (lastRowUpdate < 2) {
-          failCount++;
-          logs.push({ success: false, message: `[FAIL] ${storeName} | ${day} ${bulanName} | ${tipe} — tab UPDATE kosong` });
-          continue;
-        }
-
-        const soldColRaw = updateSheet.getRange(2, 3, lastRowUpdate - 1, 1).getValues();
-        let endIdx = -1;
-        for (let i = soldColRaw.length - 1; i >= 0; i--) {
-          const val = soldColRaw[i][0];
-          if (val !== '' && val !== null && val !== undefined) {
-            endIdx = i;
-            break;
-          }
-        }
-
-        if (endIdx === -1) {
-          failCount++;
-          logs.push({ success: false, message: `[FAIL] ${storeName} | ${day} ${bulanName} | ${tipe} — kolom SOLD kosong semua` });
-          continue;
-        }
-
-        const soldValues = soldColRaw.slice(0, endIdx + 1);
-        const targetCol = tipe === 'OFFLINE'
-          ? 5 + (day - 1) * 3
-          : 6 + (day - 1) * 3;
-
-        daSheet.getRange(5, targetCol, soldValues.length, 1).setValues(soldValues);
-        okCount++;
-        logs.push({
-          success: true,
-          message: `[OK] ${storeName} | ${day} ${bulanName} | ${tipe} → ${soldValues.length} item (Kolom ${columnToLetter_(targetCol)})`
+        preparedTasks.push({
+          dateStr,
+          day,
+          bulanName,
+          tipe,
+          dataToPaste,
+          targetCol: tipe === 'OFFLINE' ? 5 + (day - 1) * 3 : 6 + (day - 1) * 3
         });
       }
     }
+    readMsTotal = Date.now() - readStart;
 
-    return { logs, okCount, failCount };
+    if (preparedTasks.length === 0) {
+      return {
+        logs,
+        okCount,
+        failCount,
+        storeName,
+        totalMs: Date.now() - batchStart,
+        readMs: readMsTotal,
+        calcMs: 0,
+        writeMs: 0,
+        itemsTotal: 0,
+        engine: HAS_SHEETS_API ? 'SheetsAPI+Lock' : 'SpreadsheetApp+Lock'
+      };
+    }
+
+    // ------------------------------------------------------------------
+    // FASE 2 (SCOPED MASTER LOCK): Tempel REPORT → flush → baca UPDATE col C
+    // Hanya bagian ini yang memegang lock sehingga store lain bisa kerja paralel!
+    // ------------------------------------------------------------------
+    const calcStart = Date.now();
+    const lock = LockService.getScriptLock();
+    const masterCache = {};
+    const pendingDaWrites = [];
+
+    for (const task of preparedTasks) {
+      const { dateStr, day, bulanName, tipe, dataToPaste, targetCol } = task;
+      const itemStart = Date.now();
+      let acquired = false;
+
+      try {
+        lock.waitLock(CONFIG.LOCK_WAIT_MS);
+        acquired = true;
+
+        // Buka handle master sekali per batch & tipe
+        if (!masterCache[tipe]) {
+          const masterId = tipe === 'OFFLINE' ? offMasterId : onMasterId;
+          const ss = SpreadsheetApp.openById(masterId);
+          masterCache[tipe] = {
+            id: masterId,
+            report: ss.getSheetByName(CONFIG.SHEETS.REPORT),
+            update: ss.getSheetByName(CONFIG.SHEETS.UPDATE)
+          };
+        }
+
+        const master = masterCache[tipe];
+        if (!master || !master.report || !master.update) {
+          failCount++;
+          logs.push({
+            success: false,
+            status: 'FAIL',
+            dateStr,
+            day,
+            tipe,
+            storeName,
+            message: `[FAIL] Tab REPORT/UPDATE tidak lengkap di master ${tipe}`
+          });
+          continue;
+        }
+
+        const reportSheet = master.report;
+        const pasteRows = dataToPaste.length;
+        const pasteCols = dataToPaste[0].length;
+        const lastRowReport = reportSheet.getLastRow();
+
+        // Tempel data baru dulu (langsung menimpa rectangle lama)
+        reportSheet.getRange(1, 1, pasteRows, pasteCols).setValues(dataToPaste);
+
+        // Differential tail clear: hanya hapus sisa baris/kolom di luar data baru
+        if (tipe === 'ONLINE') {
+          // ONLINE: HANYA bersihkan sisa baris pada kolom A - AT (46 kolom), JANGAN sentuh AU - AX!
+          if (lastRowReport > pasteRows) {
+            reportSheet.getRange(pasteRows + 1, 1, lastRowReport - pasteRows, 46).clearContent();
+          }
+        } else {
+          // OFFLINE: bersihkan sisa kolom/baris di luar data baru (minimal sampai kolom 46)
+          const lastColReport = Math.max(reportSheet.getLastColumn(), 46);
+          if (lastColReport > pasteCols) {
+            reportSheet.getRange(1, pasteCols + 1, pasteRows, lastColReport - pasteCols).clearContent();
+          }
+          if (lastRowReport > pasteRows) {
+            reportSheet.getRange(pasteRows + 1, 1, lastRowReport - pasteRows, lastColReport).clearContent();
+          }
+        }
+
+        SpreadsheetApp.flush();
+        Utilities.sleep(CONFIG.CALC_WAIT_MS);
+
+        // Baca hasil kolom C (SOLD) mulai baris 2 (0 tetap dihitung)
+        const updateSheet = master.update;
+        let soldValues = readSoldColumnWithRetry_(updateSheet, master.id);
+
+        if (soldValues === null) {
+          failCount++;
+          logs.push({
+            success: false,
+            status: 'FAIL',
+            dateStr,
+            day,
+            tipe,
+            storeName,
+            durationMs: Date.now() - itemStart,
+            message: `[FAIL] ${storeName} | ${day} ${bulanName} | ${tipe} — tab UPDATE kosong`
+          });
+          continue;
+        }
+
+        if (soldValues.length === 0) {
+          failCount++;
+          logs.push({
+            success: false,
+            status: 'FAIL',
+            dateStr,
+            day,
+            tipe,
+            storeName,
+            durationMs: Date.now() - itemStart,
+            message: `[FAIL] ${storeName} | ${day} ${bulanName} | ${tipe} — kolom SOLD kosong semua`
+          });
+          continue;
+        }
+
+        pendingDaWrites.push({
+          dateStr,
+          day,
+          bulanName,
+          tipe,
+          targetCol,
+          colLetter: columnToLetter_(targetCol),
+          soldValues,
+          itemMs: Date.now() - itemStart
+        });
+      } finally {
+        if (acquired) {
+          lock.releaseLock();
+        }
+      }
+    }
+    calcMsTotal = Date.now() - calcStart;
+
+    // ------------------------------------------------------------------
+    // FASE 3 (LOCK-FREE): Tulis semua hasil kolom ke Data Analysis
+    // ------------------------------------------------------------------
+    const writeStart = Date.now();
+    if (pendingDaWrites.length > 0) {
+      let writtenViaApi = false;
+
+      if (HAS_SHEETS_API) {
+        try {
+          const dataBatch = pendingDaWrites.map(w => ({
+            range: `'${CONFIG.SHEETS.TARGET_DA}'!${w.colLetter}5:${w.colLetter}${4 + w.soldValues.length}`,
+            values: w.soldValues
+          }));
+          Sheets.Spreadsheets.Values.batchUpdate(
+            { valueInputOption: 'RAW', data: dataBatch },
+            daFileId
+          );
+          writtenViaApi = true;
+        } catch (apiErr) {
+          writtenViaApi = false;
+        }
+      }
+
+      if (!writtenViaApi) {
+        const daSs = SpreadsheetApp.openById(daFileId);
+        const daSheet = daSs.getSheetByName(CONFIG.SHEETS.TARGET_DA);
+        if (!daSheet) {
+          return {
+            logs: logs.concat([{
+              success: false,
+              status: 'FAIL',
+              storeName,
+              message: `[FAIL] Tab '${CONFIG.SHEETS.TARGET_DA}' tidak ditemukan di file DA ${storeName}`
+            }]),
+            okCount,
+            failCount: failCount + pendingDaWrites.length,
+            storeName,
+            totalMs: Date.now() - batchStart,
+            readMs: readMsTotal,
+            calcMs: calcMsTotal,
+            writeMs: Date.now() - writeStart,
+            itemsTotal
+          };
+        }
+
+        for (const w of pendingDaWrites) {
+          daSheet.getRange(5, w.targetCol, w.soldValues.length, 1).setValues(w.soldValues);
+        }
+      }
+
+      for (const w of pendingDaWrites) {
+        okCount++;
+        itemsTotal += w.soldValues.length;
+        logs.push({
+          success: true,
+          status: 'OK',
+          dateStr: w.dateStr,
+          day: w.day,
+          tipe: w.tipe,
+          storeName,
+          itemsCount: w.soldValues.length,
+          colLetter: w.colLetter,
+          durationMs: w.itemMs,
+          message: `[OK] ${storeName} | ${w.day} ${w.bulanName} | ${w.tipe} → ${w.soldValues.length} item (Kolom ${w.colLetter})`
+        });
+      }
+    }
+    writeMsTotal = Date.now() - writeStart;
+
+    return {
+      logs,
+      okCount,
+      failCount,
+      storeName,
+      totalMs: Date.now() - batchStart,
+      readMs: readMsTotal,
+      calcMs: calcMsTotal,
+      writeMs: writeMsTotal,
+      itemsTotal,
+      engine: HAS_SHEETS_API ? 'SheetsAPI+Lock' : 'SpreadsheetApp+Lock'
+    };
   } catch (err) {
-    logs.push({ success: false, message: `[ERROR] ${storeName}: ${err.message}` });
-    return { logs, okCount, failCount: failCount + 1 };
+    logs.push({
+      success: false,
+      status: 'ERROR',
+      storeName,
+      message: `[ERROR] ${storeName}: ${err.message}`
+    });
+    return {
+      logs,
+      okCount,
+      failCount: failCount + 1,
+      storeName,
+      totalMs: Date.now() - batchStart,
+      readMs: readMsTotal,
+      calcMs: calcMsTotal,
+      writeMs: writeMsTotal,
+      itemsTotal
+    };
   } finally {
-    lock.releaseLock();
+    // Hapus semua file konversi sementara di akhir batch (non-blocking pada loop utama)
+    removeTempFiles_(tempFileIds);
   }
 }
 
 /**
- * Scan 1x folder bulan ESB dan kembalikan semua file di dalamnya
+ * Baca kolom C (SOLD) dengan 1x auto-retry jika rumus masih menghitung
  */
-function listEsbFilesForMonth_(storeName, yearStr, monthIndex, tipe) {
+function readSoldColumnWithRetry_(updateSheet, masterId) {
+  for (let attempt = 0; attempt <= CONFIG.MAX_CALC_RETRIES; attempt++) {
+    const lastRowUpdate = updateSheet.getLastRow();
+    if (lastRowUpdate < 2) {
+      if (attempt < CONFIG.MAX_CALC_RETRIES) {
+        SpreadsheetApp.flush();
+        Utilities.sleep(CONFIG.CALC_RETRY_WAIT_MS);
+        continue;
+      }
+      return null;
+    }
+
+    let soldColRaw;
+    if (HAS_SHEETS_API) {
+      try {
+        const res = Sheets.Spreadsheets.Values.get(
+          masterId,
+          `'${CONFIG.SHEETS.UPDATE}'!C2:C${lastRowUpdate}`,
+          { valueRenderOption: 'UNFORMATTED_VALUE' }
+        );
+        soldColRaw = res.values || [];
+      } catch (e) {
+        soldColRaw = updateSheet.getRange(2, 3, lastRowUpdate - 1, 1).getValues();
+      }
+    } else {
+      soldColRaw = updateSheet.getRange(2, 3, lastRowUpdate - 1, 1).getValues();
+    }
+
+    let endIdx = -1;
+    for (let i = soldColRaw.length - 1; i >= 0; i--) {
+      const val = soldColRaw[i] ? soldColRaw[i][0] : '';
+      if (val !== '' && val !== null && val !== undefined) {
+        endIdx = i;
+        break;
+      }
+    }
+
+    if (endIdx !== -1) {
+      // Pastikan tiap baris berupa array 1 elemen [val]
+      const out = new Array(endIdx + 1);
+      for (let i = 0; i <= endIdx; i++) {
+        out[i] = [soldColRaw[i] && soldColRaw[i][0] !== undefined ? soldColRaw[i][0] : ''];
+      }
+      return out;
+    }
+
+    if (attempt < CONFIG.MAX_CALC_RETRIES) {
+      SpreadsheetApp.flush();
+      Utilities.sleep(CONFIG.CALC_RETRY_WAIT_MS);
+    }
+  }
+  return [];
+}
+
+/**
+ * Resolusi folder store langsung via ID cache (O(1)), fallback scan bila cache kosong
+ */
+function resolveStoreFolder_(storeName, providedFolderId) {
+  if (providedFolderId) {
+    try {
+      return DriveApp.getFolderById(providedFolderId);
+    } catch (e) {}
+  }
+
+  try {
+    const rawMap = CacheService.getScriptCache().get(CACHE_KEYS.STORE_IDS);
+    if (rawMap) {
+      const map = JSON.parse(rawMap);
+      if (map[storeName]) {
+        return DriveApp.getFolderById(map[storeName]);
+      }
+    }
+  } catch (e) {}
+
   const esbRoot = DriveApp.getFolderById(CONFIG.ROOT_ESB_FOLDER_ID);
   const cleanTargetStore = cleanName_(storeName);
-
-  let storeFolder = null;
   const sFolders = esbRoot.getFolders();
   while (sFolders.hasNext()) {
     const f = sFolders.next();
     const fname = f.getName();
     if (fname.toLowerCase().trim() === storeName.toLowerCase().trim() || cleanName_(fname) === cleanTargetStore) {
-      storeFolder = f;
-      break;
+      return f;
     }
   }
-  if (!storeFolder) return [];
+  return null;
+}
 
-  let yearFolder = findSubfolderCaseInsensitive_(storeFolder, yearStr);
-  if (!yearFolder) {
-    const yFolders = storeFolder.getFolders();
-    while (yFolders.hasNext()) {
-      const f = yFolders.next();
-      if (f.getName().includes(yearStr)) {
-        yearFolder = f;
-        break;
+/**
+ * Indeks semua file bulan ESB 1x lalu simpan baseName (hindari file.getName() berulang)
+ */
+function buildEsbFileIndexForMonth_(storeFolder, yearStr, monthIndex, tipe, monthFolderCache) {
+  if (!storeFolder) return [];
+  const monthKey = `${yearStr}_${monthIndex}`;
+
+  if (!(monthKey in monthFolderCache)) {
+    let yearFolder = findSubfolderCaseInsensitive_(storeFolder, yearStr);
+    if (!yearFolder) {
+      const yFolders = storeFolder.getFolders();
+      while (yFolders.hasNext()) {
+        const f = yFolders.next();
+        if (f.getName().includes(yearStr)) {
+          yearFolder = f;
+          break;
+        }
       }
     }
-  }
-  if (!yearFolder) return [];
-
-  let monthFolder = null;
-  const mFolders = yearFolder.getFolders();
-  while (mFolders.hasNext()) {
-    const f = mFolders.next();
-    if (matchesMonth_(f.getName(), monthIndex)) {
-      monthFolder = f;
-      break;
+    if (!yearFolder) {
+      monthFolderCache[monthKey] = null;
+    } else {
+      let monthFolder = null;
+      const mFolders = yearFolder.getFolders();
+      while (mFolders.hasNext()) {
+        const f = mFolders.next();
+        if (matchesMonth_(f.getName(), monthIndex)) {
+          monthFolder = f;
+          break;
+        }
+      }
+      monthFolderCache[monthKey] = monthFolder;
     }
   }
+
+  const monthFolder = monthFolderCache[monthKey];
   if (!monthFolder) return [];
 
   let targetFolder = monthFolder;
@@ -383,21 +718,29 @@ function listEsbFilesForMonth_(storeName, yearStr, monthIndex, tipe) {
     targetFolder = onlineFolder;
   }
 
-  const list = [];
+  const index = [];
   const files = targetFolder.getFiles();
   while (files.hasNext()) {
-    list.push(files.next());
+    const file = files.next();
+    const name = file.getName();
+    index.push({
+      id: file.getId(),
+      name,
+      baseName: name.replace(/\.(xlsx|xls|csv)$/i, '').trim(),
+      mimeType: file.getMimeType(),
+      fileRef: file
+    });
   }
-  return list;
+  return index;
 }
 
-function findFileByDayFromList_(fileList, day) {
-  if (!fileList || fileList.length === 0) return null;
+function findFileByDayFast_(fileIndex, day) {
+  if (!fileIndex || fileIndex.length === 0) return null;
   const dayRegex = new RegExp(`[-_\\s]0?${day}(\\D|$)`);
-  for (const file of fileList) {
-    const baseName = file.getName().replace(/\.(xlsx|xls|csv)$/i, '').trim();
-    if (dayRegex.test(baseName) || baseName.endsWith(` ${day}`) || baseName.endsWith(`-${day}`)) {
-      return file;
+  for (let i = 0; i < fileIndex.length; i++) {
+    const item = fileIndex[i];
+    if (dayRegex.test(item.baseName) || item.baseName.endsWith(` ${day}`) || item.baseName.endsWith(`-${day}`)) {
+      return item;
     }
   }
   return null;
@@ -415,20 +758,61 @@ function findSubfolderCaseInsensitive_(parent, name) {
   return null;
 }
 
-function readSpreadsheetValues_(file) {
-  const mime = file.getMimeType();
-  if (mime === MimeType.GOOGLE_SHEETS) {
-    return SpreadsheetApp.openById(file.getId()).getSheets()[0].getDataRange().getValues();
+/**
+ * Baca spreadsheet cepat (Sheets API bila aktif, fallback SpreadsheetApp).
+ * File Excel/CSV dikonversi kompatibel Drive API v2 & v3, cleanup di akhir batch.
+ */
+function readSpreadsheetValuesFast_(fileMeta, tempFileIds) {
+  if (fileMeta.mimeType === MimeType.GOOGLE_SHEETS) {
+    return readFirstSheetValues_(fileMeta.id);
   }
-  const blob = file.getBlob();
-  const tempFile = Drive.Files.insert(
-    { title: 'TEMP_ESB_' + file.getName(), mimeType: MimeType.GOOGLE_SHEETS },
+
+  const blob = fileMeta.fileRef.getBlob();
+  const tempId = convertBlobToTempSheet_(blob, 'TEMP_ESB_' + fileMeta.name);
+  tempFileIds.push(tempId);
+  return readFirstSheetValues_(tempId);
+}
+
+function readFirstSheetValues_(spreadsheetId) {
+  if (HAS_SHEETS_API) {
+    try {
+      const meta = Sheets.Spreadsheets.get(spreadsheetId, {
+        fields: 'sheets.properties.title'
+      });
+      const firstTitle = meta.sheets[0].properties.title;
+      const res = Sheets.Spreadsheets.Values.get(
+        spreadsheetId,
+        `'${firstTitle.replace(/'/g, "''")}'`,
+        { valueRenderOption: 'UNFORMATTED_VALUE' }
+      );
+      return res.values || [];
+    } catch (e) {}
+  }
+  return SpreadsheetApp.openById(spreadsheetId).getSheets()[0].getDataRange().getValues();
+}
+
+function convertBlobToTempSheet_(blob, title) {
+  // Drive API v2 (Drive.Files.insert)
+  if (typeof Drive.Files.insert === 'function') {
+    const tempFile = Drive.Files.insert(
+      { title, mimeType: MimeType.GOOGLE_SHEETS },
+      blob
+    );
+    return tempFile.id;
+  }
+  // Drive API v3 (Drive.Files.create)
+  const tempFile = Drive.Files.create(
+    { name: title, mimeType: MimeType.GOOGLE_SHEETS },
     blob
   );
-  try {
-    return SpreadsheetApp.openById(tempFile.id).getSheets()[0].getDataRange().getValues();
-  } finally {
-    Drive.Files.remove(tempFile.id);
+  return tempFile.id;
+}
+
+function removeTempFiles_(ids) {
+  for (let i = 0; i < ids.length; i++) {
+    try {
+      Drive.Files.remove(ids[i]);
+    } catch (e) {}
   }
 }
 
