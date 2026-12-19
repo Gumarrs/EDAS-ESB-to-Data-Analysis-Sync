@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <base target="_top">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Scrollbar rapi */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0f172a; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 font-sans min-h-screen p-4 md:p-6">
+  <div class="max-w-5xl mx-auto space-y-5">
+
+    <!-- Header -->
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <div class="flex items-center gap-2.5">
+          <div class="w-2.5 h-2.5 rounded-full bg-blue-500"></div>
+          <h1 class="text-lg md:text-xl font-bold tracking-tight text-white">ESB Auto-Processor & Sync</h1>
+        </div>
+        <p class="text-xs text-slate-400 mt-1">Otomatisasi tarikan Drive ESB → Rumus Master → Data Analysis (<span class="text-slate-300">Sold - Item</span>)</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <button type="button" onclick="loadConfig(true)" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 px-3 py-1.5 rounded-lg transition cursor-pointer">
+          Refresh Folder
+        </button>
+        <span class="text-xs font-medium bg-blue-950/80 text-blue-300 border border-blue-800/80 px-3 py-1.5 rounded-lg">
+          Fast Batch Mode
+        </span>
+      </div>
+    </div>
+
+    <!-- Main Grid -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+
+      <!-- Kolom Kiri: Konfigurasi -->
+      <div class="lg:col-span-5 space-y-4">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400">1. Master Rumus (PIC)</h2>
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1.5">Master Offline</label>
+            <select id="masterOffline" class="w-full bg-slate-800/90 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-blue-500 transition">
+              <option value="">Memuat...</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1.5">Master Online</label>
+            <select id="masterOnline" class="w-full bg-slate-800/90 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-blue-500 transition">
+              <option value="">Memuat...</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400">2. Rentang Tanggal & Tipe</h2>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-medium text-slate-300 mb-1.5">Dari Tanggal</label>
+              <input type="date" id="startDate" class="w-full bg-slate-800/90 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-blue-500">
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-300 mb-1.5">Sampai Tanggal</label>
+              <input type="date" id="endDate" class="w-full bg-slate-800/90 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-blue-500">
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-300 mb-1.5">Tipe Tarikan</label>
+            <div class="grid grid-cols-2 gap-3">
+              <label class="flex items-center justify-center gap-2 bg-slate-800/90 border border-slate-700 rounded-xl py-2.5 text-sm cursor-pointer hover:border-blue-600 transition">
+                <input type="checkbox" id="chkOffline" checked class="accent-blue-500 w-4 h-4">
+                <span>Offline</span>
+              </label>
+              <label class="flex items-center justify-center gap-2 bg-slate-800/90 border border-slate-700 rounded-xl py-2.5 text-sm cursor-pointer hover:border-blue-600 transition">
+                <input type="checkbox" id="chkOnline" checked class="accent-blue-500 w-4 h-4">
+                <span>Online</span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Kolom Kanan: Pilih Store -->
+      <div class="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div class="flex items-center gap-2">
+            <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400">3. Pilih Store</h2>
+            <span id="selectedBadge" class="text-[11px] bg-blue-950 text-blue-300 border border-blue-800 px-2 py-0.5 rounded-full">0 dipilih</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <input type="text" id="searchStore" oninput="filterStores()" placeholder="Cari store..." class="bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-blue-500 w-36 md:w-44">
+            <button type="button" onclick="toggleAllStores(true)" class="text-xs text-blue-400 hover:text-blue-300 font-medium cursor-pointer">Semua</button>
+            <span class="text-slate-700">|</span>
+            <button type="button" onclick="toggleAllStores(false)" class="text-xs text-slate-400 hover:text-slate-300 cursor-pointer">Reset</button>
+          </div>
+        </div>
+
+        <div id="storeList" class="flex-1 bg-slate-950/60 border border-slate-800 rounded-xl p-3 max-h-[265px] overflow-y-auto grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+          <span class="text-slate-500 col-span-full py-8 text-center">Memuat daftar store...</span>
+        </div>
+
+        <button id="btnCheck" onclick="checkDuplicatesAndPrepare()" class="mt-4 w-full bg-blue-600 hover:bg-blue-500 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold py-3 rounded-xl text-sm transition cursor-pointer">
+          Cek File & Tarik Data
+        </button>
+      </div>
+    </div>
+
+    <!-- Panel Resolusi Duplikat Manual -->
+    <div id="duplicatePanel" class="hidden bg-amber-950/25 border border-amber-700/60 rounded-2xl p-5">
+      <h2 class="text-sm font-bold text-amber-300">Perlu Konfirmasi File Duplikat</h2>
+      <p class="text-xs text-amber-200/80 mt-0.5 mb-4">Ditemukan lebih dari 1 file Data Analysis untuk store berikut. Pilih file yang akan dipakai:</p>
+      <div id="duplicateList" class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4"></div>
+      <button onclick="executeQueue()" class="w-full md:w-auto px-6 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold py-2.5 rounded-xl text-sm transition cursor-pointer">
+        Lanjutkan Proses Sekarang
+      </button>
+    </div>
+
+    <!-- Panel Progress & Log -->
+    <div id="progressArea" class="hidden bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <span id="statusText" class="text-sm font-semibold text-white">Menyiapkan antrean...</span>
+        </div>
+        <div class="flex items-center gap-3 text-xs font-medium">
+          <span class="bg-emerald-950/60 text-emerald-400 border border-emerald-800/60 px-2.5 py-1 rounded-lg">OK: <span id="countOk">0</span></span>
+          <span class="bg-rose-950/60 text-rose-400 border border-rose-800/60 px-2.5 py-1 rounded-lg">Skip/Fail: <span id="countFail">0</span></span>
+          <span class="bg-slate-800 text-slate-300 px-2.5 py-1 rounded-lg">Store: <span id="progressCount">0 / 0</span></span>
+        </div>
+      </div>
+
+      <div class="w-full bg-slate-800 rounded-full h-2.5 overflow-hidden">
+        <div id="progressBar" class="bg-blue-500 h-2.5 rounded-full transition-all duration-300" style="width: 0%"></div>
+      </div>
+
+      <div id="logBox" class="bg-slate-950 border border-slate-800 rounded-xl p-3.5 text-xs font-mono h-52 overflow-y-auto space-y-1.5"></div>
+    </div>
+
+  </div>
+
+  <script>
+    let allStores = [];
+    let pendingStores = [];
+    let selectedDates = [];
+    let selectedTipes = [];
+    let resolvedDaMap = {};
+    let offMasterId = '';
+    let onMasterId = '';
+
+    window.onload = () => {
+      const today = new Date().toISOString().split('T')[0];
+      document.getElementById('startDate').value = today;
+      document.getElementById('endDate').value = today;
+      loadConfig(false);
+    };
+
+    function loadConfig(forceRefresh) {
+      document.getElementById('storeList').innerHTML = '<span class="text-slate-500 col-span-full py-8 text-center">Memuat daftar store...</span>';
+      google.script.run.withSuccessHandler(data => {
+        allStores = data.stores || [];
+        renderStores(allStores);
+
+        const offSel = document.getElementById('masterOffline');
+        offSel.innerHTML = data.offlineMasters.length
+          ? data.offlineMasters.map(f => `<option value="${f.id}">${f.name}</option>`).join('')
+          : '<option value="">Tidak ada file di folder offline</option>';
+
+        const onSel = document.getElementById('masterOnline');
+        onSel.innerHTML = data.onlineMasters.length
+          ? data.onlineMasters.map(f => `<option value="${f.id}">${f.name}</option>`).join('')
+          : '<option value="">Tidak ada file di folder online</option>';
+      }).getInitialConfig(forceRefresh);
+    }
+
+    function renderStores(stores) {
+      const container = document.getElementById('storeList');
+      container.innerHTML = stores.map(name => `
+        <label class="store-item flex items-center gap-2 p-2 rounded-lg bg-slate-900/70 border border-slate-800/80 hover:border-blue-600/70 cursor-pointer transition" data-name="${name.toLowerCase()}">
+          <input type="checkbox" class="store-chk accent-blue-500 w-3.5 h-3.5 shrink-0" value="${name}" onchange="updateSelectedBadge()">
+          <span class="truncate text-slate-200">${name}</span>
+        </label>
+      `).join('');
+      updateSelectedBadge();
+    }
+
+    function updateSelectedBadge() {
+      const count = document.querySelectorAll('.store-chk:checked').length;
+      document.getElementById('selectedBadge').textContent = `${count} dipilih`;
+    }
+
+    function filterStores() {
+      const q = document.getElementById('searchStore').value.toLowerCase();
+      document.querySelectorAll('.store-item').forEach(el => {
+        el.style.display = el.dataset.name.includes(q) ? 'flex' : 'none';
+      });
+    }
+
+    function toggleAllStores(state) {
+      document.querySelectorAll('.store-item').forEach(el => {
+        if (el.style.display !== 'none') {
+          el.querySelector('.store-chk').checked = state;
+        }
+      });
+      updateSelectedBadge();
+    }
+
+    function getDatesInRange(start, end) {
+      const dates = [];
+      const curr = new Date(start + 'T00:00:00');
+      const last = new Date(end + 'T00:00:00');
+      while (curr <= last) {
+        const y = curr.getFullYear();
+        const m = String(curr.getMonth() + 1).padStart(2, '0');
+        const d = String(curr.getDate()).padStart(2, '0');
+        dates.push(`${y}-${m}-${d}`);
+        curr.setDate(curr.getDate() + 1);
+      }
+      return dates;
+    }
+
+    function checkDuplicatesAndPrepare() {
+      const start = document.getElementById('startDate').value;
+      const end = document.getElementById('endDate').value;
+      const doOffline = document.getElementById('chkOffline').checked;
+      const doOnline = document.getElementById('chkOnline').checked;
+      offMasterId = document.getElementById('masterOffline').value;
+      onMasterId = document.getElementById('masterOnline').value;
+      const selectedStores = Array.from(document.querySelectorAll('.store-chk:checked')).map(c => c.value);
+
+      if (!start || !end || selectedStores.length === 0 || (!doOffline && !doOnline)) {
+        alert('Pilih rentang tanggal, tipe tarikan, dan minimal 1 store.');
+        return;
+      }
+      if ((doOffline && !offMasterId) || (doOnline && !onMasterId)) {
+        alert('Pilih file Master Rumus sesuai tipe tarikan.');
+        return;
+      }
+
+      selectedDates = getDatesInRange(start, end);
+      selectedTipes = [];
+      if (doOffline) selectedTipes.push('OFFLINE');
+      if (doOnline) selectedTipes.push('ONLINE');
+      pendingStores = selectedStores;
+
+      const [yearStr, monthStr] = start.split('-');
+      const year = parseInt(yearStr, 10);
+      const monthIndex = parseInt(monthStr, 10) - 1;
+
+      const btn = document.getElementById('btnCheck');
+      btn.disabled = true;
+      btn.textContent = 'Mengecek folder Data Analysis...';
+      document.getElementById('duplicatePanel').classList.add('hidden');
+
+      google.script.run.withSuccessHandler(res => {
+        btn.disabled = false;
+        btn.textContent = 'Cek File & Tarik Data';
+
+        if (!res.ok) {
+          alert(res.message);
+          return;
+        }
+
+        resolvedDaMap = {};
+        const duplicates = [];
+
+        selectedStores.forEach(store => {
+          const matches = res.mapping[store] || [];
+          if (matches.length === 1) {
+            resolvedDaMap[store] = matches[0].id;
+          } else if (matches.length > 1) {
+            duplicates.push({ store, matches });
+          } else {
+            resolvedDaMap[store] = null;
+          }
+        });
+
+        if (duplicates.length > 0) {
+          const dupList = document.getElementById('duplicateList');
+          dupList.innerHTML = duplicates.map(d => `
+            <div>
+              <label class="block text-xs font-semibold text-slate-200 mb-1">${d.store}</label>
+              <select class="dup-select w-full bg-slate-800 border border-amber-600/80 rounded-lg px-3 py-2 text-xs text-slate-100" data-store="${d.store}">
+                ${d.matches.map(m => `<option value="${m.id}">${m.name}</option>`).join('')}
+              </select>
+            </div>
+          `).join('');
+          document.getElementById('duplicatePanel').classList.remove('hidden');
+        } else {
+          executeQueue();
+        }
+      }).checkDataAnalysisFiles(selectedStores, year, monthIndex);
+    }
+
+    async function executeQueue() {
+      document.querySelectorAll('.dup-select').forEach(sel => {
+        resolvedDaMap[sel.dataset.store] = sel.value;
+      });
+      document.getElementById('duplicatePanel').classList.add('hidden');
+
+      document.getElementById('progressArea').classList.remove('hidden');
+      const logBox = document.getElementById('logBox');
+      logBox.innerHTML = '';
+
+      let totalOk = 0;
+      let totalFail = 0;
+      let done = 0;
+      const total = pendingStores.length;
+
+      document.getElementById('countOk').textContent = '0';
+      document.getElementById('countFail').textContent = '0';
+      document.getElementById('btnCheck').disabled = true;
+
+      for (const storeName of pendingStores) {
+        const daFileId = resolvedDaMap[storeName];
+        if (!daFileId) {
+          done++;
+          totalFail += selectedDates.length * selectedTipes.length;
+          appendLog(`[SKIP] File Data Analysis tidak ditemukan untuk store: ${storeName}`, false);
+          updateProgress(done, total, totalOk, totalFail, `Melewati ${storeName}...`);
+          continue;
+        }
+
+        updateProgress(done, total, totalOk, totalFail, `Memproses batch ${storeName} (${selectedDates.length} hari)...`);
+        const res = await runStoreBatch({
+          storeName,
+          daFileId,
+          dates: selectedDates,
+          tipes: selectedTipes,
+          offMasterId,
+          onMasterId
+        });
+
+        done++;
+        totalOk += res.okCount || 0;
+        totalFail += res.failCount || 0;
+        (res.logs || []).forEach(l => appendLog(l.message, l.success));
+        updateProgress(done, total, totalOk, totalFail, `Memproses store (${done}/${total})...`);
+      }
+
+      document.getElementById('statusText').textContent = `Selesai! (${totalOk} berhasil, ${totalFail} dilewati/gagal)`;
+      document.getElementById('btnCheck').disabled = false;
+    }
+
+    function runStoreBatch(payload) {
+      return new Promise(resolve => {
+        google.script.run
+          .withSuccessHandler(resolve)
+          .withFailureHandler(err => resolve({ logs: [{ success: false, message: `[ERROR] ${err.message}` }], okCount: 0, failCount: 1 }))
+          .processStoreBatch(payload);
+      });
+    }
+
+    function updateProgress(done, total, ok, fail, text) {
+      document.getElementById('statusText').textContent = text;
+      document.getElementById('progressCount').textContent = `${done} / ${total}`;
+      document.getElementById('countOk').textContent = ok;
+      document.getElementById('countFail').textContent = fail;
+      document.getElementById('progressBar').style.width = `${Math.round((done / total) * 100)}%`;
+    }
+
+    function appendLog(msg, ok) {
+      const logBox = document.getElementById('logBox');
+      const line = document.createElement('div');
+      line.className = ok ? 'text-emerald-400' : 'text-rose-400';
+      line.textContent = msg;
+      logBox.appendChild(line);
+      logBox.scrollTop = logBox.scrollHeight;
+    }
+  </script>
+</body>
+</html>
