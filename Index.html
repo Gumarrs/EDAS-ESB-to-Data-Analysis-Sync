@@ -60,7 +60,7 @@
       <div>
         <h1 class="text-xl md:text-2xl font-bold tracking-tight text-white">ESB Auto-Processor &amp; Sync</h1>
         <p class="text-xs font-mono text-emerald-400/80 mt-0.5">
-          Drive ESB → Master Rumus → Data Analysis (Sold - Item) · <span id="engineTag">Memuat engine...</span>
+          Drive ESB → Master Rumus → Data Analysis (Tahun → Bulan → Sold - Item) · <span id="engineTag">Memuat engine...</span>
         </p>
       </div>
       <div class="flex items-center gap-2">
@@ -122,6 +122,7 @@
 
         <section class="bg-[#070d11]/95 border border-[#162726] rounded-xl p-5 space-y-4">
           <h2 class="text-sm font-semibold text-white">02. Rentang Tanggal, Tipe &amp; Kecepatan</h2>
+
           <div class="grid grid-cols-2 gap-3">
             <div>
               <label for="startDate" class="block text-xs text-slate-300 mb-1.5">Dari Tanggal</label>
@@ -154,6 +155,16 @@
             </div>
           </div>
 
+          <!-- Existing data policy -->
+          <div>
+            <span class="block text-xs text-slate-300 mb-1.5">Jika Data Tanggal Sudah Ada</span>
+            <div class="grid grid-cols-3 gap-1.5 p-1 bg-[#0b1318] border border-[#1d3230] rounded-lg">
+              <button type="button" data-policy="ask" onclick="setExistingPolicy('ask')" class="policy-btn text-xs font-mono py-1.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 transition cursor-pointer">Tanya Dulu</button>
+              <button type="button" data-policy="replace" onclick="setExistingPolicy('replace')" class="policy-btn text-xs font-mono py-1.5 rounded-md text-slate-400 hover:text-white transition cursor-pointer">Replace</button>
+              <button type="button" data-policy="skip" onclick="setExistingPolicy('skip')" class="policy-btn text-xs font-mono py-1.5 rounded-md text-slate-400 hover:text-white transition cursor-pointer">Abaikan</button>
+            </div>
+          </div>
+
           <div>
             <div class="flex items-center justify-between mb-1.5">
               <span class="text-xs text-slate-300">Mode Paralel Store</span>
@@ -168,11 +179,11 @@
         </section>
       </div>
 
-      <!-- Right: Store Selector -->
+      <!-- Right: Dynamic DA Period + Store Selector -->
       <section class="lg:col-span-7 bg-[#070d11]/95 border border-[#162726] rounded-xl p-5 flex flex-col">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div class="flex items-center gap-2 text-sm">
-            <h2 class="font-semibold text-white">03. Pilih Store</h2>
+            <h2 class="font-semibold text-white">03. Pilih Store (Sesuai Bulan DA)</h2>
             <span class="text-slate-600" aria-hidden="true">·</span>
             <span id="selectedBadge" class="text-xs font-mono text-emerald-400">0 dipilih</span>
           </div>
@@ -184,8 +195,31 @@
           </div>
         </div>
 
+        <!-- Target Data Analysis (Tahun & Bulan) di panel kanan 03 -->
+        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end mb-3 pb-3 border-b border-[#132223]">
+          <div class="sm:col-span-4">
+            <label for="daYearSelect" class="block text-[11px] font-mono text-slate-400 mb-1">Tahun DA</label>
+            <select id="daYearSelect" onchange="onDaYearChange()" class="w-full bg-[#0b1318] border border-[#1d3230] rounded-lg px-3 py-2 text-xs font-mono text-emerald-300 focus:outline-none focus:border-emerald-500 transition">
+              <option value="">Memuat tahun...</option>
+            </select>
+          </div>
+          <div class="sm:col-span-5">
+            <label for="daMonthSelect" class="block text-[11px] font-mono text-slate-400 mb-1">Bulan DA</label>
+            <select id="daMonthSelect" onchange="onDaMonthChange()" class="w-full bg-[#0b1318] border border-[#1d3230] rounded-lg px-3 py-2 text-xs font-mono text-emerald-300 focus:outline-none focus:border-emerald-500 transition">
+              <option value="">Menunggu tahun...</option>
+            </select>
+          </div>
+          <div class="sm:col-span-3">
+            <button type="button" onclick="onDaMonthChange()" class="w-full bg-[#0b1318] hover:bg-[#122026] text-slate-300 border border-[#1d3230] rounded-lg px-3 py-2 text-xs font-mono transition cursor-pointer whitespace-nowrap">
+              Muat Ulang
+            </button>
+          </div>
+        </div>
+
+        <div id="storeFolderMeta" class="text-[11px] font-mono text-slate-400 mb-2">Menunggu pilihan Tahun &amp; Bulan Data Analysis...</div>
+
         <div id="storeList" class="flex-1 bg-[#05090c] border border-[#142322] rounded-lg p-3 max-h-[300px] overflow-y-auto grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 text-xs font-mono">
-          <span class="text-slate-500 col-span-full py-10 text-center">Memuat daftar store...</span>
+          <span class="text-slate-500 col-span-full py-10 text-center">Pilih Tahun &amp; Bulan DA untuk memuat daftar store...</span>
         </div>
 
         <div class="mt-4 space-y-2.5">
@@ -206,11 +240,34 @@
     <!-- Panel Resolusi Duplikat Manual -->
     <section id="duplicatePanel" class="hidden bg-amber-950/20 border border-amber-600/50 rounded-xl p-5">
       <h2 class="text-sm font-semibold text-amber-300">Perlu Konfirmasi File Duplikat</h2>
-      <p class="text-xs text-amber-100/75 mt-1 mb-4">Ditemukan lebih dari 1 file Data Analysis untuk store berikut. Pilih file yang akan digunakan:</p>
+      <p class="text-xs text-amber-100/75 mt-1 mb-4">Ditemukan lebih dari 1 file Data Analysis untuk store berikut di bulan ini. Pilih file yang akan digunakan:</p>
       <div id="duplicateList" class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4"></div>
-      <button type="button" onclick="executeQueue()" class="px-6 bg-emerald-500 hover:bg-emerald-400 text-[#04100b] font-bold py-2.5 rounded-lg text-xs transition cursor-pointer">
-        Lanjutkan Proses Sekarang
+      <button type="button" onclick="continueAfterDuplicates()" class="px-6 bg-emerald-500 hover:bg-emerald-400 text-[#04100b] font-bold py-2.5 rounded-lg text-xs transition cursor-pointer">
+        Lanjutkan Pengecekan Data
       </button>
+    </section>
+
+    <!-- Panel Konfirmasi Data Sudah Ada (Replace / Abaikan) -->
+    <section id="existingDataPanel" class="hidden bg-cyan-950/20 border border-cyan-600/50 rounded-xl p-5 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-sm font-semibold text-cyan-300">Data Tanggal Sudah Ada di Data Analysis</h2>
+          <p class="text-xs text-cyan-100/75 mt-0.5">Pilih <strong class="text-white">Replace</strong> untuk menimpa kolom atau <strong class="text-white">Abaikan</strong> untuk melewati data yang sudah terisi.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="setAllExistingActions('replace')" class="text-[11px] font-mono px-3 py-1.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 cursor-pointer">Replace Semua</button>
+          <button type="button" onclick="setAllExistingActions('skip')" class="text-[11px] font-mono px-3 py-1.5 rounded-md bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 cursor-pointer">Abaikan Semua</button>
+        </div>
+      </div>
+      <div id="existingDataList" class="max-h-56 overflow-y-auto bg-[#05090c] border border-[#162726] rounded-lg divide-y divide-[#101e20] text-xs font-mono"></div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" onclick="confirmExistingAndRun()" class="px-6 bg-emerald-500 hover:bg-emerald-400 text-[#04100b] font-bold py-2.5 rounded-lg text-xs transition cursor-pointer">
+          Lanjutkan Proses Sekarang
+        </button>
+        <button type="button" onclick="cancelExistingPanel()" class="px-4 bg-[#0b1318] hover:bg-[#132127] text-slate-300 border border-[#1d3230] py-2.5 rounded-lg text-xs transition cursor-pointer">
+          Batal
+        </button>
+      </div>
     </section>
 
     <!-- Matrix Sync Grid & Throughput Chart -->
@@ -219,7 +276,7 @@
         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div>
             <h2 class="text-sm font-semibold text-white">Matriks Sinkronisasi (Store × Tanggal)</h2>
-            <p class="text-[11px] font-mono text-slate-400 mt-0.5">Kiri: OFFLINE · Kanan: ONLINE · Hijau: OK · Merah/Kuning: Fail/Skip</p>
+            <p class="text-[11px] font-mono text-slate-400 mt-0.5">Kiri: OFFLINE · Kanan: ONLINE · Hijau: OK · Kuning/Merah: Skip/Fail</p>
           </div>
           <span id="matrixDims" class="text-[11px] font-mono text-emerald-400 tabular-nums">0 × 0</span>
         </div>
@@ -267,12 +324,18 @@
 
   <script>
     // ---- STATE ----
-    let allStores = [];
+    let daYears = [];
+    let daMonths = [];
+    let daStores = [];
+    let daStoreMap = {};
     let storeFolderIds = {};
     let pendingStores = [];
     let selectedDates = [];
     let selectedTipes = [];
     let resolvedDaMap = {};
+    let existingItems = [];
+    let skipTasksByStore = {};
+    let existingPolicy = 'ask';
     let offMasterId = '';
     let onMasterId = '';
     let concurrency = 2;
@@ -283,7 +346,7 @@
     let matrixAnimRunning = true;
     let timerInterval = null;
 
-    // ---- MATRIX RAIN BACKGROUND ----
+    // ---- MATRIX RAIN ----
     (function initMatrixRain() {
       const canvas = document.getElementById('matrixBg');
       const ctx = canvas.getContext('2d');
@@ -323,8 +386,7 @@
 
     function toggleMatrixBg() {
       matrixAnimRunning = !matrixAnimRunning;
-      const canvas = document.getElementById('matrixBg');
-      canvas.style.opacity = matrixAnimRunning ? '0.25' : '0';
+      document.getElementById('matrixBg').style.opacity = matrixAnimRunning ? '0.25' : '0';
       document.getElementById('btnMatrixToggle').textContent = matrixAnimRunning ? 'Matrix: ON' : 'Matrix: OFF';
     }
 
@@ -335,10 +397,7 @@
     };
 
     function formatIso(d) {
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, '0');
-      const day = String(d.getDate()).padStart(2, '0');
-      return `${y}-${m}-${day}`;
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     }
 
     function applyDatePreset(preset) {
@@ -358,6 +417,16 @@
       refreshMatrixPreview();
     }
 
+    function setExistingPolicy(policy) {
+      existingPolicy = policy;
+      document.querySelectorAll('.policy-btn').forEach(btn => {
+        const active = btn.dataset.policy === policy;
+        btn.className = active
+          ? 'policy-btn text-xs font-mono py-1.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 transition cursor-pointer'
+          : 'policy-btn text-xs font-mono py-1.5 rounded-md text-slate-400 hover:text-white transition cursor-pointer';
+      });
+    }
+
     function setConcurrency(n) {
       concurrency = n;
       const labels = { 1: '1 Worker (Serial)', 2: '2 Worker (Aman)', 3: '3 Worker (Maks)' };
@@ -371,16 +440,15 @@
     }
 
     function loadConfig(forceRefresh) {
-      document.getElementById('storeList').innerHTML = '<span class="text-slate-500 col-span-full py-10 text-center">Memuat daftar store...</span>';
-      appendLog(forceRefresh ? '[SYS] Refresh indeks folder Drive...' : '[SYS] Memuat konfigurasi cache...', 'SYS');
+      document.getElementById('storeList').innerHTML = '<span class="text-slate-500 col-span-full py-10 text-center">Memuat daftar tahun &amp; master...</span>';
+      appendLog(forceRefresh ? '[SYS] Refresh indeks folder Drive...' : '[SYS] Memuat konfigurasi awal...', 'SYS');
       google.script.run
         .withSuccessHandler(data => {
-          allStores = data.stores || [];
           storeFolderIds = data.storeFolderIds || {};
+          daYears = data.daYears || [];
           document.getElementById('engineTag').textContent = data.sheetsApiEnabled
             ? 'Sheets API v4 Aktif'
             : 'SpreadsheetApp + Scoped Lock';
-          renderStores(allStores);
 
           const offSel = document.getElementById('masterOffline');
           offSel.innerHTML = data.offlineMasters.length
@@ -392,7 +460,17 @@
             ? data.onlineMasters.map(f => `<option value="${f.id}">${f.name}</option>`).join('')
             : '<option value="">Tidak ada file di folder online</option>';
 
-          appendLog(`[SYS] ${allStores.length} store terindeks · ${data.offlineMasters.length} master offline · ${data.onlineMasters.length} master online.`, 'SYS');
+          const ySel = document.getElementById('daYearSelect');
+          if (!daYears.length) {
+            ySel.innerHTML = '<option value="">Tidak ada folder tahun</option>';
+            document.getElementById('storeList').innerHTML = '<span class="text-rose-400 col-span-full py-10 text-center">Folder tahun tidak ditemukan di Root DA.</span>';
+            return;
+          }
+          ySel.innerHTML = daYears.map(y => `<option value="${y.id}">${y.name}</option>`).join('');
+          const currentYear = new Date().getFullYear();
+          const defaultYear = daYears.find(y => y.year === currentYear) || daYears[0];
+          ySel.value = defaultYear.id;
+          onDaYearChange();
         })
         .withFailureHandler(err => {
           appendLog(`[ERROR] Gagal memuat config: ${err.message}`, 'ERROR');
@@ -400,14 +478,113 @@
         .getInitialConfig(forceRefresh);
     }
 
+    function populateDaMonthsSelect(months) {
+      const mSel = document.getElementById('daMonthSelect');
+      daMonths = Array.isArray(months) ? months : [];
+      if (!daMonths.length) {
+        mSel.innerHTML = '<option value="">Folder bulan kosong</option>';
+        document.getElementById('storeFolderMeta').textContent = 'Belum ada folder bulan di dalam tahun yang dipilih.';
+        document.getElementById('storeList').innerHTML = '<span class="text-amber-300 col-span-full py-10 text-center">Belum ada folder bulan di tahun ini.</span>';
+        return;
+      }
+      mSel.innerHTML = daMonths.map(m => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join('');
+      const currentMonthIdx = new Date().getMonth();
+      const preferred = daMonths.find(m => m.monthIndex === currentMonthIdx) || daMonths[daMonths.length - 1];
+      mSel.value = preferred.id;
+      onDaMonthChange();
+    }
+
+    function onDaYearChange() {
+      const yearId = document.getElementById('daYearSelect').value;
+      const mSel = document.getElementById('daMonthSelect');
+      if (!yearId) {
+        mSel.innerHTML = '<option value="">Pilih tahun...</option>';
+        return;
+      }
+
+      // Gunakan daftar bulan hasil preload dari getInitialConfig (instan, tidak stuck)
+      const yearObj = daYears.find(y => y.id === yearId);
+      if (yearObj && Array.isArray(yearObj.months) && yearObj.months.length > 0) {
+        populateDaMonthsSelect(yearObj.months);
+        return;
+      }
+
+      // Fallback bila belum ter-preload
+      mSel.innerHTML = '<option value="">Memuat bulan...</option>';
+      document.getElementById('storeList').innerHTML = '<span class="text-slate-500 col-span-full py-10 text-center">Memuat folder bulan DA...</span>';
+
+      google.script.run
+        .withSuccessHandler(res => {
+          if (!res || res.ok === false) {
+            const msg = (res && res.message) ? res.message : 'Gagal membaca folder bulan.';
+            mSel.innerHTML = '<option value="">Gagal memuat bulan</option>';
+            document.getElementById('storeFolderMeta').textContent = msg;
+            document.getElementById('storeList').innerHTML = `<span class="text-rose-400 col-span-full py-10 text-center">${escapeHtml(msg)}</span>`;
+            appendLog(`[ERROR] ${msg}`, 'ERROR');
+            return;
+          }
+          populateDaMonthsSelect(res.months || []);
+        })
+        .withFailureHandler(err => {
+          const msg = err && err.message ? err.message : String(err);
+          mSel.innerHTML = '<option value="">Error (cek deploy)</option>';
+          document.getElementById('storeFolderMeta').textContent = 'Pastikan Code.gs terbaru sudah di-deploy sebagai versi baru.';
+          document.getElementById('storeList').innerHTML = `<span class="text-rose-400 col-span-full py-10 text-center">Gagal memuat bulan: ${escapeHtml(msg)}</span>`;
+          appendLog(`[ERROR] Gagal memuat bulan DA: ${msg}`, 'ERROR');
+        })
+        .getDaMonths(yearId);
+    }
+
+    function onDaMonthChange() {
+      const monthId = document.getElementById('daMonthSelect').value;
+      const yearLabel = document.getElementById('daYearSelect').selectedOptions[0]?.textContent || '';
+      const monthLabel = document.getElementById('daMonthSelect').selectedOptions[0]?.textContent || '';
+      if (!monthId) return;
+      document.getElementById('storeFolderMeta').textContent = `Memuat daftar store di ${yearLabel} / ${monthLabel}...`;
+      document.getElementById('storeList').innerHTML = '<span class="text-slate-500 col-span-full py-10 text-center">Memuat store di bulan DA terpilih...</span>';
+
+      google.script.run
+        .withSuccessHandler(res => {
+          if (!res || res.ok === false) {
+            const msg = (res && res.message) ? res.message : 'Gagal membaca isi folder bulan.';
+            document.getElementById('storeFolderMeta').textContent = msg;
+            document.getElementById('storeList').innerHTML = `<span class="text-rose-400 col-span-full py-10 text-center">${escapeHtml(msg)}</span>`;
+            appendLog(`[ERROR] ${msg}`, 'ERROR');
+            return;
+          }
+          daStores = res.stores || [];
+          daStoreMap = {};
+          daStores.forEach(s => { daStoreMap[s.storeName] = s; });
+          document.getElementById('storeFolderMeta').textContent = `Folder DA aktif: ${yearLabel} / ${monthLabel} · ${daStores.length} store tersedia`;
+          renderStores(daStores);
+          appendLog(`[SYS] Store dimuat dari DA ${yearLabel} / ${monthLabel}: ${daStores.length} store.`, 'SYS');
+        })
+        .withFailureHandler(err => {
+          const msg = err && err.message ? err.message : String(err);
+          document.getElementById('storeFolderMeta').textContent = 'Gagal memuat store.';
+          document.getElementById('storeList').innerHTML = `<span class="text-rose-400 col-span-full py-10 text-center">Error: ${escapeHtml(msg)}</span>`;
+          appendLog(`[ERROR] Gagal memuat store bulan DA: ${msg}`, 'ERROR');
+        })
+        .getStoresForDaMonth(monthId);
+    }
+
     function renderStores(stores) {
       const container = document.getElementById('storeList');
-      container.innerHTML = stores.map(name => `
-        <label class="store-item flex items-center gap-2 p-2 rounded-lg bg-[#091216] border border-[#162726] hover:border-emerald-500/60 cursor-pointer transition" data-name="${name.toLowerCase()}">
-          <input type="checkbox" class="store-chk accent-emerald-500 w-3.5 h-3.5 shrink-0" value="${name}" onchange="updateSelectedBadge()">
-          <span class="truncate text-slate-200">${name}</span>
-        </label>
-      `).join('');
+      if (!stores.length) {
+        container.innerHTML = '<span class="text-slate-500 col-span-full py-10 text-center">Belum ada file Google Sheets store di bulan ini.</span>';
+        updateSelectedBadge();
+        return;
+      }
+      container.innerHTML = stores.map(s => {
+        const dupTag = s.files.length > 1 ? `<span class="text-[10px] text-amber-300"> (${s.files.length} file)</span>` : '';
+        const warnTag = !s.matchedEsb ? `<span class="text-[10px] text-rose-400"> · ESB?</span>` : '';
+        return `
+          <label class="store-item flex items-center gap-2 p-2 rounded-lg bg-[#091216] border border-[#162726] hover:border-emerald-500/60 cursor-pointer transition" data-name="${s.storeName.toLowerCase()}">
+            <input type="checkbox" class="store-chk accent-emerald-500 w-3.5 h-3.5 shrink-0" value="${escapeHtml(s.storeName)}" onchange="updateSelectedBadge()">
+            <span class="truncate text-slate-200">${escapeHtml(s.storeName)}${dupTag}${warnTag}</span>
+          </label>
+        `;
+      }).join('');
       updateSelectedBadge();
     }
 
@@ -427,9 +604,7 @@
 
     function toggleAllStores(state) {
       document.querySelectorAll('.store-item').forEach(el => {
-        if (el.style.display !== 'none') {
-          el.querySelector('.store-chk').checked = state;
-        }
+        if (el.style.display !== 'none') el.querySelector('.store-chk').checked = state;
       });
       updateSelectedBadge();
     }
@@ -458,13 +633,7 @@
     }
 
     function refreshMatrixPreview() {
-      const stores = getSelectedStores();
-      const dates = getDatesInRange(
-        document.getElementById('startDate').value,
-        document.getElementById('endDate').value
-      );
-      const tipes = getSelectedTipes();
-      renderMatrixGrid(stores, dates, tipes);
+      renderMatrixGrid(getSelectedStores(), getDatesInRange(document.getElementById('startDate').value, document.getElementById('endDate').value), getSelectedTipes());
     }
 
     function renderMatrixGrid(stores, dates, tipes) {
@@ -474,13 +643,11 @@
         wrap.innerHTML = '<div class="text-xs font-mono text-slate-500 py-12 text-center">Pilih store dan tanggal untuk menampilkan matriks sinkronisasi.</div>';
         return;
       }
-
       const headerCols = dates.map(d => `<th class="px-1.5 py-1 text-[10px] font-mono text-slate-400 font-normal text-center">${d.slice(8)}</th>`).join('');
       const rowsHtml = stores.map(store => {
         const cells = dates.map(d => {
           const inner = tipes.map(t => {
-            const key = `${store}|${d}|${t}`;
-            const st = matrixState[key] || 'IDLE';
+            const st = matrixState[`${store}|${d}|${t}`] || 'IDLE';
             const colorMap = {
               IDLE: 'bg-[#101c20]',
               SCAN: 'bg-cyan-500/70 cell-active',
@@ -493,20 +660,9 @@
           }).join('');
           return `<td class="px-0.5 py-1"><div class="flex gap-[2px] min-w-[20px]">${inner}</div></td>`;
         }).join('');
-        return `
-          <tr class="border-t border-[#101c1c]">
-            <td class="pr-3 py-1 text-[11px] font-mono text-slate-300 whitespace-nowrap max-w-[140px] truncate">${store}</td>
-            ${cells}
-          </tr>
-        `;
+        return `<tr class="border-t border-[#101c1c]"><td class="pr-3 py-1 text-[11px] font-mono text-slate-300 whitespace-nowrap max-w-[140px] truncate">${escapeHtml(store)}</td>${cells}</tr>`;
       }).join('');
-
-      wrap.innerHTML = `
-        <table class="w-full border-collapse">
-          <thead><tr><th class="text-left text-[10px] font-mono text-slate-500 font-normal pr-3 pb-1">Store</th>${headerCols}</tr></thead>
-          <tbody>${rowsHtml}</tbody>
-        </table>
-      `;
+      wrap.innerHTML = `<table class="w-full border-collapse"><thead><tr><th class="text-left text-[10px] font-mono text-slate-500 font-normal pr-3 pb-1">Store</th>${headerCols}</tr></thead><tbody>${rowsHtml}</tbody></table>`;
     }
 
     function renderChart() {
@@ -516,7 +672,6 @@
         wrap.innerHTML = '<span class="text-xs font-mono text-slate-500">Grafik akan terisi otomatis saat proses berjalan.</span>';
         return;
       }
-
       const maxMs = Math.max(...batchMetrics.map(m => m.totalMs || 1), 100);
       const bars = batchMetrics.slice(-14).map(m => {
         const pct = Math.max(8, Math.round((m.totalMs / maxMs) * 100));
@@ -531,11 +686,10 @@
           </div>
         `;
       }).join('');
-
       wrap.innerHTML = `<div class="w-full flex items-end gap-1.5 pt-2">${bars}</div>`;
     }
 
-    // ---- EXECUTION FLOW ----
+    // ---- PRE-CHECK FLOW (DUPLIKAT + DATA SUDAH ADA) ----
     function checkDuplicatesAndPrepare() {
       const start = document.getElementById('startDate').value;
       const end = document.getElementById('endDate').value;
@@ -557,71 +711,146 @@
       selectedDates = getDatesInRange(start, end);
       selectedTipes = getSelectedTipes();
       pendingStores = selectedStores;
-
-      const [yearStr, monthStr] = start.split('-');
-      const year = parseInt(yearStr, 10);
-      const monthIndex = parseInt(monthStr, 10) - 1;
-
-      const btn = document.getElementById('btnCheck');
-      btn.disabled = true;
-      btn.textContent = 'Mengecek folder Data Analysis...';
+      resolvedDaMap = {};
+      skipTasksByStore = {};
       document.getElementById('duplicatePanel').classList.add('hidden');
-      appendLog(`[SYS] Pre-check Data Analysis (${selectedStores.length} store, ${selectedDates.length} hari)...`, 'SYS');
+      document.getElementById('existingDataPanel').classList.add('hidden');
 
-      google.script.run
-        .withSuccessHandler(res => {
-          btn.disabled = false;
-          btn.textContent = 'Cek File & Tarik Data';
+      const duplicates = [];
+      selectedStores.forEach(store => {
+        const meta = daStoreMap[store];
+        const files = meta ? meta.files : [];
+        if (files.length === 1) {
+          resolvedDaMap[store] = files[0].id;
+        } else if (files.length > 1) {
+          duplicates.push({ store, matches: files });
+        } else {
+          resolvedDaMap[store] = null;
+        }
+      });
 
-          if (!res.ok) {
-            appendLog(`[ERROR] ${res.message}`, 'ERROR');
-            return;
-          }
-
-          resolvedDaMap = {};
-          const duplicates = [];
-
-          selectedStores.forEach(store => {
-            const matches = res.mapping[store] || [];
-            if (matches.length === 1) {
-              resolvedDaMap[store] = matches[0].id;
-            } else if (matches.length > 1) {
-              duplicates.push({ store, matches });
-            } else {
-              resolvedDaMap[store] = null;
-            }
-          });
-
-          if (duplicates.length > 0) {
-            appendLog(`[WARN] Ditemukan ${duplicates.length} store dengan file DA duplikat. Menunggu pilihan manual.`, 'WARN');
-            const dupList = document.getElementById('duplicateList');
-            dupList.innerHTML = duplicates.map(d => `
-              <div>
-                <label class="block text-xs font-mono text-slate-200 mb-1">${d.store}</label>
-                <select class="dup-select w-full bg-[#0b1318] border border-amber-500/70 rounded-lg px-3 py-2 text-xs font-mono text-slate-100" data-store="${d.store}">
-                  ${d.matches.map(m => `<option value="${m.id}">${m.name}</option>`).join('')}
-                </select>
-              </div>
-            `).join('');
-            document.getElementById('duplicatePanel').classList.remove('hidden');
-          } else {
-            executeQueue();
-          }
-        })
-        .withFailureHandler(err => {
-          btn.disabled = false;
-          btn.textContent = 'Cek File & Tarik Data';
-          appendLog(`[ERROR] Pre-check gagal: ${err.message}`, 'ERROR');
-        })
-        .checkDataAnalysisFiles(selectedStores, year, monthIndex);
+      if (duplicates.length > 0) {
+        appendLog(`[WARN] Ditemukan ${duplicates.length} store dengan file DA duplikat. Pilih file manual.`, 'WARN');
+        document.getElementById('duplicateList').innerHTML = duplicates.map(d => `
+          <div>
+            <label class="block text-xs font-mono text-slate-200 mb-1">${escapeHtml(d.store)}</label>
+            <select class="dup-select w-full bg-[#0b1318] border border-amber-500/70 rounded-lg px-3 py-2 text-xs font-mono text-slate-100" data-store="${escapeHtml(d.store)}">
+              ${d.matches.map(m => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join('')}
+            </select>
+          </div>
+        `).join('');
+        document.getElementById('duplicatePanel').classList.remove('hidden');
+      } else {
+        continueAfterDuplicates();
+      }
     }
 
-    async function executeQueue() {
+    function continueAfterDuplicates() {
       document.querySelectorAll('.dup-select').forEach(sel => {
         resolvedDaMap[sel.dataset.store] = sel.value;
       });
       document.getElementById('duplicatePanel').classList.add('hidden');
 
+      if (existingPolicy === 'replace') {
+        skipTasksByStore = {};
+        executeQueue();
+        return;
+      }
+
+      const targets = pendingStores
+        .filter(s => !!resolvedDaMap[s])
+        .map(s => ({ storeName: s, daFileId: resolvedDaMap[s] }));
+
+      const btn = document.getElementById('btnCheck');
+      btn.disabled = true;
+      btn.textContent = 'Mengecek data tanggal yang sudah terisi...';
+      appendLog(`[SYS] Mengecek kolom 'Sold - Item' existing untuk ${targets.length} store...`, 'SYS');
+
+      google.script.run
+        .withSuccessHandler(res => {
+          btn.disabled = false;
+          btn.textContent = 'Cek File & Tarik Data';
+          const list = (res && res.existing) ? res.existing : [];
+
+          if (!list.length) {
+            appendLog('[SYS] Tidak ada data tanggal bentrok. Melanjutkan eksekusi...', 'SYS');
+            executeQueue();
+            return;
+          }
+
+          if (existingPolicy === 'skip') {
+            skipTasksByStore = {};
+            list.forEach(item => {
+              if (!skipTasksByStore[item.storeName]) skipTasksByStore[item.storeName] = [];
+              skipTasksByStore[item.storeName].push(`${item.dateStr}|${item.tipe}`);
+            });
+            appendLog(`[WARN] Mode Abaikan: ${list.length} slot yang sudah terisi akan dilewati otomatis.`, 'WARN');
+            executeQueue();
+            return;
+          }
+
+          // Mode: Tanya Dulu
+          existingItems = list.map((item, idx) => ({ ...item, idx, action: 'skip' }));
+          renderExistingDataPanel();
+          document.getElementById('existingDataPanel').classList.remove('hidden');
+          appendLog(`[WARN] Ditemukan ${existingItems.length} slot tanggal yang sudah berisi data. Menunggu pilihan Replace/Abaikan.`, 'WARN');
+        })
+        .withFailureHandler(err => {
+          btn.disabled = false;
+          btn.textContent = 'Cek File & Tarik Data';
+          appendLog(`[ERROR] Gagal cek data existing: ${err.message}`, 'ERROR');
+        })
+        .checkExistingDaData(targets, selectedDates, selectedTipes);
+    }
+
+    function renderExistingDataPanel() {
+      const box = document.getElementById('existingDataList');
+      box.innerHTML = existingItems.map((item, i) => `
+        <div class="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div class="min-w-0">
+            <span class="text-white font-medium">${escapeHtml(item.storeName)}</span>
+            <span class="text-slate-600 mx-1.5">·</span>
+            <span class="text-slate-300">${item.day} ${item.bulanName}</span>
+            <span class="text-slate-600 mx-1.5">·</span>
+            <span class="${item.tipe === 'OFFLINE' ? 'text-emerald-300' : 'text-cyan-300'}">${item.tipe}</span>
+            <span class="text-slate-500 ml-1.5">(Kol ${item.colLetter}, ${item.nonEmptyCount} baris)</span>
+          </div>
+          <div class="flex items-center gap-1">
+            <button type="button" onclick="setExistingItemAction(${i}, 'replace')" class="px-2.5 py-1 rounded text-[11px] cursor-pointer ${item.action === 'replace' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/50' : 'text-slate-400 hover:text-white border border-transparent'}">Replace</button>
+            <button type="button" onclick="setExistingItemAction(${i}, 'skip')" class="px-2.5 py-1 rounded text-[11px] cursor-pointer ${item.action === 'skip' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/50' : 'text-slate-400 hover:text-white border border-transparent'}">Abaikan</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function setExistingItemAction(idx, action) {
+      if (existingItems[idx]) existingItems[idx].action = action;
+      renderExistingDataPanel();
+    }
+
+    function setAllExistingActions(action) {
+      existingItems.forEach(item => { item.action = action; });
+      renderExistingDataPanel();
+    }
+
+    function cancelExistingPanel() {
+      document.getElementById('existingDataPanel').classList.add('hidden');
+      appendLog('[SYS] Proses dibatalkan oleh pengguna.', 'SYS');
+    }
+
+    function confirmExistingAndRun() {
+      skipTasksByStore = {};
+      existingItems.forEach(item => {
+        if (item.action === 'skip') {
+          if (!skipTasksByStore[item.storeName]) skipTasksByStore[item.storeName] = [];
+          skipTasksByStore[item.storeName].push(`${item.dateStr}|${item.tipe}`);
+        }
+      });
+      document.getElementById('existingDataPanel').classList.add('hidden');
+      executeQueue();
+    }
+
+    async function executeQueue() {
       matrixState = {};
       batchMetrics = [];
       let totalOk = 0, totalFail = 0, totalItems = 0, doneStores = 0, totalMsSum = 0;
@@ -652,6 +881,7 @@
         while (cursor < pendingStores.length) {
           const storeName = pendingStores[cursor++];
           const daFileId = resolvedDaMap[storeName];
+          const meta = daStoreMap[storeName];
 
           selectedDates.forEach(d => selectedTipes.forEach(t => {
             matrixState[`${storeName}|${d}|${t}`] = 'SCAN';
@@ -660,8 +890,7 @@
 
           if (!daFileId) {
             doneStores++;
-            const missed = selectedDates.length * selectedTipes.length;
-            totalFail += missed;
+            totalFail += selectedDates.length * selectedTipes.length;
             selectedDates.forEach(d => selectedTipes.forEach(t => {
               matrixState[`${storeName}|${d}|${t}`] = 'SKIP';
             }));
@@ -670,11 +899,12 @@
             const res = await runStoreBatch({
               storeName,
               daFileId,
-              storeFolderId: storeFolderIds[storeName] || '',
+              storeFolderId: (meta && meta.esbFolderId) || storeFolderIds[storeName] || '',
               dates: selectedDates,
               tipes: selectedTipes,
               offMasterId,
-              onMasterId
+              onMasterId,
+              skipTasks: skipTasksByStore[storeName] || []
             });
 
             doneStores++;
@@ -683,19 +913,13 @@
             totalItems += res.itemsTotal || 0;
             if (res.totalMs) {
               totalMsSum += res.totalMs;
-              batchMetrics.push({
-                storeName,
-                totalMs: res.totalMs,
-                itemsTotal: res.itemsTotal || 0
-              });
+              batchMetrics.push({ storeName, totalMs: res.totalMs, itemsTotal: res.itemsTotal || 0 });
               renderChart();
             }
 
             (res.logs || []).forEach(l => {
               const st = l.status || (l.success ? 'OK' : 'FAIL');
-              if (l.dateStr && l.tipe) {
-                matrixState[`${storeName}|${l.dateStr}|${l.tipe}`] = st;
-              }
+              if (l.dateStr && l.tipe) matrixState[`${storeName}|${l.dateStr}|${l.tipe}`] = st;
               appendLog(l.message, st);
             });
           }
@@ -713,9 +937,7 @@
       }
 
       const workers = [];
-      for (let i = 0; i < Math.min(concurrency, pendingStores.length); i++) {
-        workers.push(worker());
-      }
+      for (let i = 0; i < Math.min(concurrency, pendingStores.length); i++) workers.push(worker());
       await Promise.all(workers);
 
       clearInterval(timerInterval);
@@ -730,21 +952,14 @@
       return new Promise(resolve => {
         google.script.run
           .withSuccessHandler(resolve)
-          .withFailureHandler(err => resolve({
-            logs: [{ success: false, status: 'ERROR', message: `[ERROR] ${err.message}` }],
-            okCount: 0,
-            failCount: 1,
-            totalMs: 0,
-            itemsTotal: 0
-          }))
+          .withFailureHandler(err => resolve({ logs: [{ success: false, status: 'ERROR', message: `[ERROR] ${err.message}` }], okCount: 0, failCount: 1, totalMs: 0, itemsTotal: 0 }))
           .processStoreBatch(payload);
       });
     }
 
     // ---- TERMINAL LOGGING ----
     function appendLog(message, status) {
-      const time = new Date().toTimeString().slice(0, 8);
-      allLogs.push({ time, message, status });
+      allLogs.push({ time: new Date().toTimeString().slice(0, 8), message, status });
       renderLogs();
     }
 
@@ -768,28 +983,16 @@
       });
       document.getElementById('logCounter').textContent = `${filtered.length} baris`;
       box.innerHTML = filtered.map(l => {
-        const cls = l.status === 'OK'
-          ? 'text-emerald-400'
-          : l.status === 'SKIP' || l.status === 'WARN'
-            ? 'text-amber-300'
-            : l.status === 'SYS'
-              ? 'text-cyan-300/90'
-              : 'text-rose-400';
+        const cls = l.status === 'OK' ? 'text-emerald-400' : (l.status === 'SKIP' || l.status === 'WARN') ? 'text-amber-300' : l.status === 'SYS' ? 'text-cyan-300/90' : 'text-rose-400';
         return `<div class="log-in ${cls}"><span class="text-slate-600 mr-2">${l.time}</span>${escapeHtml(l.message)}</div>`;
       }).join('');
       box.scrollTop = box.scrollHeight;
     }
 
-    function clearLogs() {
-      allLogs = [];
-      renderLogs();
-    }
-
+    function clearLogs() { allLogs = []; renderLogs(); }
     function copyLogs() {
-      const txt = allLogs.map(l => `${l.time} ${l.message}`).join('\n');
-      navigator.clipboard.writeText(txt).then(() => appendLog('[SYS] Log disalin ke clipboard.', 'SYS'));
+      navigator.clipboard.writeText(allLogs.map(l => `${l.time} ${l.message}`).join('\n')).then(() => appendLog('[SYS] Log disalin ke clipboard.', 'SYS'));
     }
-
     function escapeHtml(str) {
       return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     }

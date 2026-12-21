@@ -2,9 +2,9 @@
  * KONFIGURASI UTAMA (Sesuai 3 Folder Utama - LOGIC TIDAK DIUBAH)
  */
 const CONFIG = {
-  ROOT_ESB_FOLDER_ID: '16KauA46WilxqK7ySNSHCx2watpsR6qfp',
-  ROOT_RUMUS_FOLDER_ID: '1icX7aOVsj_8Ea78MdpoC5dY99dlFqp3a',
-  ROOT_DA_FOLDER_ID: '1aCrBGhehx3Zhgm-vRwS524-fcjZyT3hw',
+  ROOT_ESB_FOLDER_ID: '1ZemH0r-lFMJlWocXXvBABLDnGjJWB5_4',
+  ROOT_RUMUS_FOLDER_ID: '1OzM5nfO5fkpwmFVnkGPV-p0486MC7fC7',
+  ROOT_DA_FOLDER_ID: '1d6SIwk4rwlt5YeaQO-AVJEeni0y6Z3YB',
   SHEETS: {
     REPORT: 'REPORT',
     UPDATE: 'UPDATE',
@@ -43,8 +43,8 @@ const MONTH_ALIASES = [
 ];
 
 const CACHE_KEYS = {
-  INIT_CONFIG: 'ESB_INIT_CONFIG_V3',
-  STORE_IDS: 'ESB_STORE_IDS_V3'
+  INIT_CONFIG: 'ESB_INIT_CONFIG_V4',
+  STORE_IDS: 'ESB_STORE_IDS_V4'
 };
 
 const HAS_SHEETS_API = (function () {
@@ -57,12 +57,52 @@ function doGet() {
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
 
+const ALL_MONTH_ALIAS_SET = (function () {
+  const s = new Set();
+  MONTH_ALIASES.forEach(arr => arr.forEach(a => s.add(a.toLowerCase())));
+  return s;
+})();
+
+const DOC_NOISE_WORDS = new Set([
+  'data', 'analysis', 'analyst', 'recap', 'rekap', 'report', 'laporan',
+  'sold', 'item', 'da', 'copy', 'of', 'salinan', 'dari', 'backup', 'bak', 'final', 'jusantara'
+]);
+
 function cleanName_(str) {
   return String(str || '')
     .replace(/^\d+\s*[.\-_)]\s*/, '')
     .replace(/\b20\d{2}\s*[-–—]\s*/, '')
     .toLowerCase()
     .trim();
+}
+
+/**
+ * Ekstrak identitas inti nama store secara ketat (exact tokens).
+ * Contoh:
+ * - "DA Cikarang - Desember 2026"          -> "cikarang"
+ * - "DA Meatland Cikarang - Desember 2026" -> "meatland cikarang"
+ * - "DA Mega Cikarang - Desember 2026"     -> "mega cikarang"
+ * - "DA Kosambi - Desember 2026"           -> "kosambi"
+ * - "DA Karawang Kosambi - Desember 2026"  -> "karawang kosambi"
+ * Dengan cara ini nama store yang mirip tidak pernah tertukar atau tergabung.
+ */
+function extractStoreCore_(str) {
+  const text = String(str || '')
+    .replace(/\.(xlsx|xls|csv|gsheet)$/i, '')
+    .replace(/\b20\d{2}\b/g, ' ')
+    .replace(/^[\s\-–—_.]*(?:\d+\s*[.\-_)]\s*)*/g, '')
+    .replace(/[_\-–—()[\]{}.,/\\|]+/g, ' ')
+    .toLowerCase()
+    .trim();
+
+  const tokens = text.split(/\s+/).filter(Boolean);
+  const filtered = tokens.filter(tok => {
+    if (DOC_NOISE_WORDS.has(tok)) return false;
+    if (ALL_MONTH_ALIAS_SET.has(tok)) return false;
+    return true;
+  });
+
+  return (filtered.length > 0 ? filtered : tokens).join(' ');
 }
 
 function matchesMonth_(text, monthIndex) {
@@ -75,7 +115,7 @@ function matchesMonth_(text, monthIndex) {
 }
 
 /**
- * Mengambil data awal untuk UI (Cache 5 menit + index ID folder store 10 menit)
+ * Mengambil data awal untuk UI: Master Rumus, indeks store ESB, & daftar Tahun di Root DA
  */
 function getInitialConfig(forceRefresh) {
   const cache = CacheService.getScriptCache();
@@ -103,11 +143,33 @@ function getInitialConfig(forceRefresh) {
   const offlineMasters = listSheetsInSubfolder_(rumusRoot, 'offline');
   const onlineMasters = listSheetsInSubfolder_(rumusRoot, 'online');
 
+  // Daftar Tahun + Bulan dinamis langsung dari Root DA (preload agar dropdown Bulan instan & tidak stuck)
+  const daRoot = DriveApp.getFolderById(CONFIG.ROOT_DA_FOLDER_ID);
+  const daYearIter = daRoot.getFolders();
+  const daYears = [];
+  while (daYearIter.hasNext()) {
+    const yf = daYearIter.next();
+    const yName = yf.getName();
+    const yMatch = yName.match(/\b(20\d{2})\b/);
+    let months = [];
+    try {
+      months = listMonthsInYearFolder_(yf);
+    } catch (e) {}
+    daYears.push({
+      id: yf.getId(),
+      name: yName,
+      year: yMatch ? parseInt(yMatch[1], 10) : 0,
+      months
+    });
+  }
+  daYears.sort((a, b) => (b.year - a.year) || a.name.localeCompare(b.name));
+
   const payload = {
     stores,
     offlineMasters,
     onlineMasters,
     storeFolderIds,
+    daYears,
     sheetsApiEnabled: HAS_SHEETS_API
   };
 
@@ -117,6 +179,242 @@ function getInitialConfig(forceRefresh) {
   } catch (e) {}
 
   return payload;
+}
+
+function listMonthsInYearFolder_(yearFolder) {
+  const iter = yearFolder.getFolders();
+  const months = [];
+
+  while (iter.hasNext()) {
+    const f = iter.next();
+    const name = f.getName();
+    let monthIndex = -1;
+    for (let m = 0; m < MONTH_ALIASES.length; m++) {
+      if (matchesMonth_(name, m)) {
+        monthIndex = m;
+        break;
+      }
+    }
+    months.push({
+      id: f.getId(),
+      name,
+      monthIndex
+    });
+  }
+
+  months.sort((a, b) => {
+    if (a.monthIndex !== -1 && b.monthIndex !== -1) return a.monthIndex - b.monthIndex;
+    return a.name.localeCompare(b.name, undefined, { numeric: true });
+  });
+
+  return months;
+}
+
+/**
+ * Mengambil daftar folder Bulan di dalam folder Tahun Data Analysis yang dipilih (fallback / refresh manual)
+ */
+function getDaMonths(yearFolderId) {
+  if (!yearFolderId) return { ok: false, months: [], message: 'Folder tahun belum dipilih.' };
+  try {
+    const yearFolder = DriveApp.getFolderById(yearFolderId);
+    const months = listMonthsInYearFolder_(yearFolder);
+    return { ok: true, months };
+  } catch (err) {
+    return { ok: false, months: [], message: err.message || String(err) };
+  }
+}
+
+/**
+ * Mengambil daftar store DINAMIS sesuai file Google Sheets yang ada di folder Bulan DA terpilih
+ * sekaligus memetakan otomatis ke folder store ESB (termasuk deteksi file duplikat).
+ */
+function getStoresForDaMonth(daMonthFolderId) {
+  if (!daMonthFolderId) {
+    return { ok: false, stores: [], message: 'Folder bulan Data Analysis belum dipilih.' };
+  }
+
+  try {
+    const monthFolder = DriveApp.getFolderById(daMonthFolderId);
+    const fileIter = monthFolder.getFiles();
+
+    // Ambil peta ID folder ESB dari cache (atau bangun jika kosong)
+    let storeFolderIds = {};
+    try {
+      const cachedMap = CacheService.getScriptCache().get(CACHE_KEYS.STORE_IDS);
+      if (cachedMap) storeFolderIds = JSON.parse(cachedMap);
+    } catch (e) {}
+
+    if (Object.keys(storeFolderIds).length === 0) {
+      const esbRoot = DriveApp.getFolderById(CONFIG.ROOT_ESB_FOLDER_ID);
+      const sIter = esbRoot.getFolders();
+      while (sIter.hasNext()) {
+        const sf = sIter.next();
+        storeFolderIds[sf.getName()] = sf.getId();
+      }
+      try {
+        CacheService.getScriptCache().put(CACHE_KEYS.STORE_IDS, JSON.stringify(storeFolderIds), CONFIG.CACHE_TTL_FOLDER_SEC);
+      } catch (e) {}
+    }
+
+    const esbEntries = Object.keys(storeFolderIds).map(name => ({
+      name,
+      folderId: storeFolderIds[name],
+      clean: cleanName_(name),
+      core: extractStoreCore_(name)
+    }));
+
+    const grouped = {};
+    while (fileIter.hasNext()) {
+      const f = fileIter.next();
+      if (f.getMimeType() !== MimeType.GOOGLE_SHEETS) continue;
+      const fName = f.getName();
+      const fClean = cleanName_(fName);
+      const fCore = extractStoreCore_(fName);
+
+      // STRICT EXACT MATCH:
+      // "Cikarang" TIDAK akan pernah cocok ke "Meatland Cikarang" / "Mega Cikarang".
+      // "Kosambi" TIDAK akan pernah cocok ke "Karawang Kosambi".
+      let matched = null;
+      for (let i = 0; i < esbEntries.length; i++) {
+        const e = esbEntries[i];
+        if (e.clean === fClean || (e.core && fCore && e.core === fCore)) {
+          matched = e;
+          break;
+        }
+      }
+
+      // Bila tidak exact-match ke folder ESB, tetap dipisah per nama file asli agar tidak tercampur
+      const displayName = matched ? matched.name : fName;
+      if (!grouped[displayName]) {
+        grouped[displayName] = {
+          storeName: displayName,
+          esbFolderId: matched ? matched.folderId : '',
+          matchedEsb: !!matched,
+          files: []
+        };
+      }
+      grouped[displayName].files.push({ id: f.getId(), name: fName });
+    }
+
+    const stores = Object.values(grouped).sort((a, b) =>
+      a.storeName.localeCompare(b.storeName, undefined, { numeric: true })
+    );
+
+    return {
+      ok: true,
+      folderName: monthFolder.getName(),
+      stores
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      stores: [],
+      message: err.message || String(err)
+    };
+  }
+}
+
+/**
+ * Cek cepat apakah tanggal + tipe yang dipilih SUDAH ADA datanya di tab 'Sold - Item' (baris 5+)
+ * sehingga user bisa memilih Replace atau Abaikan sebelum proses dijalankan.
+ */
+function checkExistingDaData(targets, dates, tipes) {
+  const existing = [];
+  if (!targets || targets.length === 0 || !dates || dates.length === 0 || !tipes || tipes.length === 0) {
+    return { ok: true, existing };
+  }
+
+  // Siapkan daftar kolom target 1x saja
+  const colDefs = [];
+  for (const dateStr of dates) {
+    const [, monthStr, dayStr] = dateStr.split('-');
+    const day = parseInt(dayStr, 10);
+    const monthIndex = parseInt(monthStr, 10) - 1;
+    const bulanName = BULAN_ID[monthIndex];
+    for (const tipe of tipes) {
+      const col = tipe === 'OFFLINE' ? 5 + (day - 1) * 3 : 6 + (day - 1) * 3;
+      colDefs.push({
+        dateStr,
+        day,
+        bulanName,
+        tipe,
+        col,
+        colLetter: columnToLetter_(col)
+      });
+    }
+  }
+
+  const minCol = Math.min.apply(null, colDefs.map(c => c.col));
+  const maxCol = Math.max.apply(null, colDefs.map(c => c.col));
+
+  for (const t of targets) {
+    if (!t.daFileId) continue;
+
+    try {
+      if (HAS_SHEETS_API) {
+        const ranges = colDefs.map(c => `'${CONFIG.SHEETS.TARGET_DA}'!${c.colLetter}5:${c.colLetter}`);
+        const res = Sheets.Spreadsheets.Values.batchGet(t.daFileId, {
+          ranges,
+          valueRenderOption: 'UNFORMATTED_VALUE'
+        });
+        const valueRanges = res.valueRanges || [];
+        for (let i = 0; i < colDefs.length; i++) {
+          const vals = valueRanges[i] && valueRanges[i].values ? valueRanges[i].values : [];
+          let nonEmpty = 0;
+          for (let r = 0; r < vals.length; r++) {
+            const v = vals[r] ? vals[r][0] : '';
+            if (v !== '' && v !== null && v !== undefined) nonEmpty++;
+          }
+          if (nonEmpty > 0) {
+            const c = colDefs[i];
+            existing.push({
+              storeName: t.storeName,
+              daFileId: t.daFileId,
+              dateStr: c.dateStr,
+              day: c.day,
+              bulanName: c.bulanName,
+              tipe: c.tipe,
+              colLetter: c.colLetter,
+              nonEmptyCount: nonEmpty
+            });
+          }
+        }
+      } else {
+        const ss = SpreadsheetApp.openById(t.daFileId);
+        const sheet = ss.getSheetByName(CONFIG.SHEETS.TARGET_DA);
+        if (!sheet) continue;
+        const lastRow = sheet.getLastRow();
+        if (lastRow < 5) continue;
+
+        const block = sheet.getRange(5, minCol, lastRow - 4, maxCol - minCol + 1).getValues();
+        for (let i = 0; i < colDefs.length; i++) {
+          const c = colDefs[i];
+          const relCol = c.col - minCol;
+          let nonEmpty = 0;
+          for (let r = 0; r < block.length; r++) {
+            const v = block[r][relCol];
+            if (v !== '' && v !== null && v !== undefined) nonEmpty++;
+          }
+          if (nonEmpty > 0) {
+            existing.push({
+              storeName: t.storeName,
+              daFileId: t.daFileId,
+              dateStr: c.dateStr,
+              day: c.day,
+              bulanName: c.bulanName,
+              tipe: c.tipe,
+              colLetter: c.colLetter,
+              nonEmptyCount: nonEmpty
+            });
+          }
+        }
+      }
+    } catch (e) {
+      // Abaikan error per file agar pre-check tetap jalan
+    }
+  }
+
+  return { ok: true, existing };
 }
 
 function listSheetsInSubfolder_(parentFolder, subName) {
@@ -134,19 +432,49 @@ function listSheetsInSubfolder_(parentFolder, subName) {
 }
 
 /**
- * Pre-check sebelum proses: Single-pass scan folder Data Analysis per Store & Bulan.
+ * Pre-check sebelum proses: Single-pass scan folder Data Analysis (Root DA → Tahun → Bulan).
  */
 function checkDataAnalysisFiles(storeNames, year, monthIndex) {
   const daRoot = DriveApp.getFolderById(CONFIG.ROOT_DA_FOLDER_ID);
   const bulanName = BULAN_ID[monthIndex];
   const yearStr = String(year);
 
+  // 1. Cari FOLDER TAHUN dulu di dalam Root DA (single pass)
+  let yearFolder = null;
+  let yearCandidate = null;
+  const yearFolders = daRoot.getFolders();
+  const availableYearFolders = [];
+
+  while (yearFolders.hasNext()) {
+    const f = yearFolders.next();
+    const fname = f.getName();
+    availableYearFolders.push(fname);
+    if (fname.trim().toLowerCase() === yearStr.toLowerCase()) {
+      yearFolder = f;
+      break;
+    }
+    if (!yearCandidate && fname.includes(yearStr)) {
+      yearCandidate = f;
+    }
+  }
+
+  if (!yearFolder && yearCandidate) {
+    yearFolder = yearCandidate;
+  }
+
+  if (!yearFolder) {
+    return {
+      ok: false,
+      message: `Folder tahun "${yearStr}" tidak ditemukan di Data Analysis.\nFolder yang tersedia: ${availableYearFolders.join(', ') || '(kosong)'}`
+    };
+  }
+
+  // 2. Cari FOLDER BULAN di dalam Folder Tahun (single pass)
   let monthFolder = null;
   let monthOnlyCandidate = null;
-  const subFolders = daRoot.getFolders();
+  const subFolders = yearFolder.getFolders();
   const availableFolders = [];
 
-  // SINGLE PASS: cari tahun+bulan sekaligus simpan kandidat bulan saja (tanpa scan ulang)
   while (subFolders.hasNext()) {
     const f = subFolders.next();
     const fname = f.getName();
@@ -169,7 +497,7 @@ function checkDataAnalysisFiles(storeNames, year, monthIndex) {
   if (!monthFolder) {
     return {
       ok: false,
-      message: `Folder bulan "${year} - ${bulanName}" tidak ditemukan di Data Analysis.\nFolder yang tersedia: ${availableFolders.join(', ') || '(kosong)'}`
+      message: `Folder bulan "${yearStr} - ${bulanName}" tidak ditemukan di dalam folder "${yearFolder.getName()}".\nFolder yang tersedia: ${availableFolders.join(', ') || '(kosong)'}`
     };
   }
 
@@ -182,8 +510,8 @@ function checkDataAnalysisFiles(storeNames, year, monthIndex) {
       allFiles.push({
         id: f.getId(),
         name,
-        lower: name.toLowerCase(),
-        clean: cleanName_(name)
+        clean: cleanName_(name),
+        core: extractStoreCore_(name)
       });
     }
   }
@@ -191,13 +519,15 @@ function checkDataAnalysisFiles(storeNames, year, monthIndex) {
   const mapping = {};
   storeNames.forEach(store => {
     const cleanStore = cleanName_(store);
+    const coreStore = extractStoreCore_(store);
+    // Exact match agar store bernama mirip (Cikarang / Meatland Cikarang / Mega Cikarang / Kosambi / Karawang Kosambi) selalu terpisah
     const matches = allFiles
-      .filter(f => f.lower.includes(cleanStore) || f.clean.includes(cleanStore))
+      .filter(f => f.clean === cleanStore || (coreStore && f.core === coreStore))
       .map(f => ({ id: f.id, name: f.name }));
     mapping[store] = matches;
   });
 
-  return { ok: true, folderName: monthFolder.getName(), mapping };
+  return { ok: true, folderName: `${yearFolder.getName()} / ${monthFolder.getName()}`, mapping };
 }
 
 /**
@@ -208,7 +538,8 @@ function checkDataAnalysisFiles(storeNames, year, monthIndex) {
  * - Business logic 100% IDENTIK dengan versi sebelumnya.
  */
 function processStoreBatch(payload) {
-  const { storeName, daFileId, dates, tipes, offMasterId, onMasterId, storeFolderId } = payload;
+  const { storeName, daFileId, dates, tipes, offMasterId, onMasterId, storeFolderId, skipTasks } = payload;
+  const skipSet = new Set(Array.isArray(skipTasks) ? skipTasks : []);
   const batchStart = Date.now();
   const logs = [];
   let okCount = 0;
@@ -239,6 +570,21 @@ function processStoreBatch(payload) {
       const bulanName = BULAN_ID[monthIndex];
 
       for (const tipe of tipes) {
+        // Jika user memilih "Abaikan" untuk tanggal+tipe yang sudah ada datanya di DA
+        if (skipSet.has(`${dateStr}|${tipe}`)) {
+          failCount++;
+          logs.push({
+            success: false,
+            status: 'SKIP',
+            dateStr,
+            day,
+            tipe,
+            storeName,
+            message: `[SKIP] ${storeName} | ${day} ${bulanName} | ${tipe} — data sudah ada (diabaikan)`
+          });
+          continue;
+        }
+
         if ((tipe === 'OFFLINE' && !offMasterId) || (tipe === 'ONLINE' && !onMasterId)) {
           failCount++;
           logs.push({
