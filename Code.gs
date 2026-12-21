@@ -1030,52 +1030,53 @@ function buildEsbFileIndexForMonth_(storeFolder, yearStr, monthIndex, tipe, mont
         }
       }
     }
-    if (!yearFolder) {
-      monthFolderCache[monthKey] = null;
-    } else {
-      let monthFolder = null;
+    // Kumpulkan SEMUA folder bulan yang cocok (mis. "Desember" dan "December")
+    const found = [];
+    if (yearFolder) {
       const mFolders = yearFolder.getFolders();
       while (mFolders.hasNext()) {
         const f = mFolders.next();
-        if (matchesMonth_(f.getName(), monthIndex)) {
-          monthFolder = f;
-          break;
+        const fname = f.getName();
+        if (matchesMonth_(fname, monthIndex)) {
+          const isUtama = fname.toLowerCase().includes(BULAN_ID[monthIndex].toLowerCase());
+          // Nama Indonesia diprioritaskan bila ada tanggal yang sama
+          if (isUtama) found.unshift(f);
+          else found.push(f);
         }
       }
-      monthFolderCache[monthKey] = monthFolder;
     }
-  }
-
-  const monthFolder = monthFolderCache[monthKey];
-  if (!monthFolder) return [];
-
-  let targetFolder = monthFolder;
-  if (tipe === 'ONLINE') {
-    let onlineFolder = null;
-    const subFolders = monthFolder.getFolders();
-    while (subFolders.hasNext()) {
-      const f = subFolders.next();
-      if (f.getName().toLowerCase().includes('online')) {
-        onlineFolder = f;
-        break;
-      }
-    }
-    if (!onlineFolder) return [];
-    targetFolder = onlineFolder;
+    monthFolderCache[monthKey] = found;
   }
 
   const index = [];
-  const files = targetFolder.getFiles();
-  while (files.hasNext()) {
-    const file = files.next();
-    const name = file.getName();
-    index.push({
-      id: file.getId(),
-      name,
-      baseName: name.replace(/\.(xlsx|xls|csv)$/i, '').trim(),
-      mimeType: file.getMimeType(),
-      fileRef: file
-    });
+  for (const monthFolder of monthFolderCache[monthKey]) {
+    let targetFolder = monthFolder;
+    if (tipe === 'ONLINE') {
+      let onlineFolder = null;
+      const subFolders = monthFolder.getFolders();
+      while (subFolders.hasNext()) {
+        const f = subFolders.next();
+        if (f.getName().toLowerCase().includes('online')) {
+          onlineFolder = f;
+          break;
+        }
+      }
+      if (!onlineFolder) continue;
+      targetFolder = onlineFolder;
+    }
+
+    const files = targetFolder.getFiles();
+    while (files.hasNext()) {
+      const file = files.next();
+      const name = file.getName();
+      index.push({
+        id: file.getId(),
+        name,
+        baseName: name.replace(/\.(xlsx|xls|csv)$/i, '').trim(),
+        mimeType: file.getMimeType(),
+        fileRef: file
+      });
+    }
   }
   return index;
 }
